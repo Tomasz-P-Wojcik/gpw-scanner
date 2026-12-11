@@ -1711,7 +1711,17 @@
 
     const taScore70 = Math.max(0, Math.min(70, score));
     const taScore = +(taScore70 * (cfg.weightTa / 70)).toFixed(1);
-    const { newsScore, newsItems, redFlags } = scoreNews(rec.news, cfg.newsDays, cfg.weightNews);
+    let { newsScore, newsItems, redFlags } = scoreNews(rec.news, cfg.newsDays, cfg.weightNews);
+    let llmSummary = '';
+    let newsEngine = 'regex';
+    if (rec.llm_news && rec.llm_news.engine && rec.llm_news.engine !== 'regex' && typeof rec.llm_news.news_score_30 === 'number') {
+      newsScore = +(rec.llm_news.news_score_30 * (cfg.weightNews / 30)).toFixed(1);
+      llmSummary = rec.llm_news.summary_pl || '';
+      newsEngine = rec.llm_news.engine;
+      if (Array.isArray(rec.llm_news.red_flags) && rec.llm_news.red_flags.length) {
+        redFlags = Array.from(new Set([...redFlags, ...rec.llm_news.red_flags]));
+      }
+    }
     const totalScore = +(taScore + newsScore).toFixed(1);
 
     let qty = Math.floor(cfg.budget / (price * (1 + cfg.comm)));
@@ -1751,6 +1761,8 @@
       reasons: reasons.slice(0, 4),
       newsItems,
       redFlags,
+      llmSummary,
+      newsEngine,
       bars90: bars.slice(-90),
       sma50Series90: sma50Arr.slice(-90),
     };
@@ -1834,12 +1846,15 @@
       const scoreCls = s.totalScore >= 70 ? '' : (s.totalScore >= 55 ? 'mid' : 'low');
       const srcPillCls = s.sourceTag === 'DEMO' ? 'demo' : (s.sourceTag === 'LIVE-PROXY' ? 'green' : 'live');
 
-      const newsHtml = s.newsItems.length
+      const llmLine = s.llmSummary
+        ? `<li style="color:#bae6fd;font-weight:600;"><span class="news-dt">${esc(s.newsEngine.startsWith('gemini') ? 'LLM' : 'AI/RX')}</span><span>${esc(s.llmSummary)}</span></li>`
+        : '';
+      const newsHtml = llmLine + (s.newsItems.length
         ? s.newsItems.slice(0, 2).map((ni) => {
             const tags = ni.tags.slice(0, 2).map((t) => `<span class="news-tag ${t.cls}">${esc(t.txt)}</span>`).join('');
             return `<li><span class="news-dt">${esc(ni.date)}</span><span>${esc(ni.title.slice(0, 105))}${tags}</span></li>`;
           }).join('')
-        : `<li><span style="color:var(--muted);">Brak istotnych nagłówków ESPI w ostatnich dniach (neutralnie).</span></li>`;
+        : (llmLine ? '' : `<li><span style="color:var(--muted);">Brak istotnych nagłówków ESPI w ostatnich dniach (neutralnie).</span></li>`));
 
       const flagHtml = s.redFlags.length
         ? `<div class="flag-box">Uwaga: ${esc(s.redFlags.join(' · '))}</div>`
@@ -2123,7 +2138,8 @@
       $('statusBadge').textContent = 'Aktualne dane';
       $('hdrSourcePill').className = 'pill green';
       $('hdrSourcePill').textContent = cntProxy > 0 ? 'LIVE + GH-JSON' : 'GH-JSON AKTYWNY';
-      $('hdrMeta').textContent = `Źródło: ${ghLabel || 'Import JSON'} · Ostatnia aktualizacja notowań: ${updatedTxt}`;
+      const llmTag = (snapshot?.llm_engine && snapshot.llm_engine !== 'regex') ? ` · Newsy AI: ${snapshot.llm_engine} (${snapshot.llm_scored_count || 0} spółek)` : ' · Newsy: reguły regex';
+      $('hdrMeta').textContent = `Źródło: ${ghLabel || 'Import JSON'} · Ostatnia aktualizacja: ${updatedTxt}${llmTag}`;
     } else {
       $('statusBadge').className = 'pill demo';
       $('statusBadge').textContent = 'Tryb DEMO';
