@@ -107,9 +107,9 @@
     border: 1px solid var(--card-border);
     background: var(--card);
     color: var(--text);
-    padding: 8px 14px;
+    padding: 7px 12px;
     border-radius: 9px;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
     transition: 0.15s ease;
@@ -636,9 +636,10 @@
     </div>
   </div>
   <div class="actions">
-    <button id="btnScan" class="primary">Odśwież kursy teraz</button>
+    <button id="btnScan" class="primary">Odśwież teraz</button>
+    <button id="btnGhTrigger" title="Uruchamia szybki workflow GitHub Actions (~15s) i automatycznie ładuje nowe kursy (zero CORS)">Wymuś Live (GH ~15s)</button>
     <button id="btnCancel" class="danger" disabled>Anuluj</button>
-    <a id="lnkActions" class="btn" href="https://github.com/Tomasz-P-Wojcik/gpw-scanner/actions/workflows/update-market.yml" target="_blank" rel="noopener">GitHub Actions ↗</a>
+    <a id="lnkActions" class="btn" href="https://github.com/Tomasz-P-Wojcik/gpw-scanner/actions/workflows/update-market.yml" target="_blank" rel="noopener">Actions ↗</a>
     <button id="btnGhInfo">Diagnostyka</button>
   </div>
 </header>
@@ -749,6 +750,11 @@
         <label>Repozytorium GitHub Raw (auto dla github.io)</label>
         <input id="inpGhRepo" type="text" value="Tomasz-P-Wojcik/gpw-scanner">
       </div>
+
+      <div class="field">
+        <label>Token GitHub (tylko lokalnie w przeglądarce — pod 1-klik GH ~15s)</label>
+        <input id="inpGhToken" type="password" placeholder="github_pat_... (opcjonalnie)" autocomplete="off">
+      </div>
     </aside>
 
     <main>
@@ -815,19 +821,18 @@
       <button id="btnCloseModal">Zamknij</button>
     </div>
     <p style="font-size:13px;color:#cbd5e1;margin-top:0;">
-      Aplikacja pobiera dane równolegle z <code>./data/market_data.json</code> oraz bezpośrednio z
-      <code>raw.githubusercontent.com/&lt;repo&gt;/main/data/market_data.json</code> (wybierając nowszy plik po dacie <code>updated_at</code>).
-      Dzięki temu nowe kursy z GitHub Actions widać od razu po zakończeniu workflow — bez czekania na cache GitHub Pages.
-    </p>
-    <p style="font-size:13px;color:#cbd5e1;">
-      <strong>Jeśli widzisz etykietę DEMO:</strong>
+      Publiczne, darmowe proxy CORS są często blokowane przez Yahoo Finance i Stooq (wtedy licznik pokazuje <code>LIVE-PROXY: 0</code>).
+      Aby mieć <strong>100% niezawodne odświeżanie kursów na żądanie w ~15 sekund</strong> jednym kliknięciem z tej strony (przycisk <b>Wymuś Live (GH ~15s)</b>), wygeneruj bezpieczny token <i>Fine-grained</i> wyłącznie dla tego jednego repozytorium:
     </p>
     <ol style="font-size:13px;color:#cbd5e1;padding-left:20px;">
-      <li>Sprawdź w repozytorium <code>Settings → Actions → General → Workflow permissions</code>, czy zaznaczone jest <b>Read and write permissions</b>.</li>
-      <li>Upewnij się, że w <code>.github/workflows/update-market.yml</code> <b>nie ma</b> dopisku <code>[skip ci]</code> w komunikacie commita.</li>
-      <li>Uruchom ręcznie <code>Actions → Aktualizacja danych GPW → Run workflow</code> i poczekaj na zielony haczyk (~45 s).</li>
-      <li>Kliknij <b>Odśwież i skanuj rynek</b> na tej stronie.</li>
+      <li>Otwórz <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → Fine-grained personal access tokens ↗</a></li>
+      <li>W <b>Repository access</b> wybierz <b>Only select repositories → gpw-scanner</b>.</li>
+      <li>W <b>Permissions → Repository permissions</b> ustaw wyłącznie <b>Actions: Read and write</b> (nic więcej!).</li>
+      <li>Wklej wygenerowany token w lewym panelu w pole <b>Token GitHub</b> — zapisze się wyłącznie w pamięci lokalnej tej przeglądarki (<code>localStorage</code>) i nigdy nie trafi do repozytorium.</li>
     </ol>
+    <p style="font-size:12px;color:#94a3b8;">
+      Uwaga: darmowe źródła publiczne (Yahoo Finance / Stooq) mają ustawowe 15-minutowe opóźnienie względem GPW (np. o 14:19 najnowszy możliwy kurs ma znacznik ~14:04).
+    </p>
     <div id="diagBox"></div>
   </div>
 </div>
@@ -1166,24 +1171,60 @@
   }
 
   const CORS_PROXIES = [
-    { name: 'corsproxy.io', build: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
-    { name: 'allorigins', build: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
-    { name: 'codetabs', build: (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}` },
+    {
+      name: 'allorigins-raw',
+      fetchText: async (u, ms) => {
+        const res = await fetchWithTimeout(`https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`, ms);
+        return res.ok ? await res.text() : null;
+      },
+    },
+    {
+      name: 'allorigins-get',
+      fetchText: async (u, ms) => {
+        const res = await fetchWithTimeout(`https://api.allorigins.win/get?url=${encodeURIComponent(u)}`, ms);
+        if (!res.ok) return null;
+        const j = await res.json();
+        return typeof j?.contents === 'string' ? j.contents : null;
+      },
+    },
+    {
+      name: 'corsproxy.io',
+      fetchText: async (u, ms) => {
+        const res = await fetchWithTimeout(`https://corsproxy.io/?url=${encodeURIComponent(u)}`, ms);
+        return res.ok ? await res.text() : null;
+      },
+    },
+    {
+      name: 'codetabs',
+      fetchText: async (u, ms) => {
+        const res = await fetchWithTimeout(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`, ms);
+        return res.ok ? await res.text() : null;
+      },
+    },
   ];
 
-  async function fetchViaCorsProxy(targetUrl, timeoutMs = 6500) {
+  async function fetchViaCorsProxy(targetUrl, validator, timeoutMs = 6000) {
     for (const px of CORS_PROXIES) {
       if (state.userCancelled) return null;
       try {
-        const res = await fetchWithTimeout(px.build(targetUrl), timeoutMs);
-        if (!res.ok) continue;
-        const txt = await res.text();
-        if (txt && txt.length > 12) return { proxy: px.name, text: txt };
+        const txt = await px.fetchText(targetUrl, timeoutMs);
+        if (txt && validator(txt)) return { proxy: px.name, text: txt };
       } catch (_) {
         // spróbuj kolejnego pośrednika
       }
     }
     return null;
+  }
+
+  function isValidStooqCsv(txt) {
+    if (!txt || txt.length < 20) return false;
+    if (txt.trimStart().startsWith('<')) return false; // odrzuć strony błędów HTML!
+    return txt.includes('Symbol') || txt.includes('Exceeded') || /,20\d{2}-\d{2}-\d{2},/.test(txt);
+  }
+
+  function isValidYahooJson(txt) {
+    if (!txt || !txt.trimStart().startsWith('{')) return false;
+    return txt.includes('"chart"') && txt.includes('"regularMarketPrice"');
   }
 
   function formatWarsawStamp(unixSec) {
@@ -1210,17 +1251,20 @@
     let stooqHits = 0;
     let stooqLimited = false;
 
-    // 1) Najpierw paczkowo Stooq (tylko 1 zapytanie na 20 spółek = błyskawicznie dla WIG20!)
+    // 1) Najpierw paczkowo Stooq (tylko 1 zapytanie na 20 spółek)
     const chunkSize = 20;
     for (let i = 0; i < tickers.length; i += chunkSize) {
       if (state.userCancelled) break;
       const chunk = tickers.slice(i, i + chunkSize).map((t) => t.toLowerCase()).join('+');
-      const target = `https://stooq.pl/q/l/?s=${chunk}&f=sd2t2ohlcv&h&e=csv&_cb=${cb}`;
-      const resp = await fetchViaCorsProxy(target, 6500);
-      if (!resp) continue;
+      const target = `https://stooq.pl/q/l/?s=${chunk}&f=sd2t2ohlcv&h&e=csv`;
+      const resp = await fetchViaCorsProxy(target, isValidStooqCsv, 6000);
+      if (!resp) {
+        state.diagLines.push(`Stooq intraday: wszystkie 4 proxy CORS odrzucone lub timeout`);
+        break;
+      }
       if (resp.text.includes('Exceeded')) {
         stooqLimited = true;
-        state.diagLines.push(`Stooq intraday (${resp.proxy}): limit zapytań na IP proxy — przełączam na Yahoo Finance`);
+        state.diagLines.push(`Stooq intraday (${resp.proxy}): dzienny limit zapytań na IP proxy — przełączam na Yahoo Finance`);
         break;
       }
       const lines = resp.text.trim().split(/\r?\n/);
@@ -1258,24 +1302,23 @@
       }
     }
 
-    // 2) Fallback Yahoo Finance v8 (jeśli Stooq nie odpowiedział lub proxy ma limit dzienny)
+    // 2) Fallback Yahoo Finance v8 (z walidacją JSON i testem na 1. spółce, aby nie tracić czasu przy blokadzie)
     const missing = tickers.filter((t) => !out[t]);
-    const yahooTargets = missing.slice(0, 25); // bezpieczny limit dla szybkiego odświeżenia w przeglądarce
+    const yahooTargets = missing.slice(0, 25);
     if (yahooTargets.length > 0 && (stooqHits === 0 || stooqLimited || tickers.length <= 25)) {
       let yHits = 0;
-      const concurrency = 5;
-      for (let i = 0; i < yahooTargets.length; i += concurrency) {
-        if (state.userCancelled) break;
-        const batch = yahooTargets.slice(i, i + concurrency);
-        setProgress(60 + Math.round((i / yahooTargets.length) * 30), `Dociąganie świeżych kursów z Yahoo Finance (${i + 1}/${yahooTargets.length})...`);
-        await Promise.all(batch.map(async (ticker) => {
-          const target = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker + '.WA')}?range=2d&interval=1d&_cb=${cb}`;
-          const resp = await fetchViaCorsProxy(target, 6000);
-          if (!resp) return;
+      // Szybki test na pierwszej spółce (query2 + query1), żeby przy blokadzie proxy nie czekać 25x
+      const probeTicker = yahooTargets[0];
+      const probeUrl = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(probeTicker + '.WA')}?range=2d&interval=1d&_cb=${cb}`;
+      const probeResp = await fetchViaCorsProxy(probeUrl, isValidYahooJson, 5500);
+      if (!probeResp) {
+        state.diagLines.push(`Yahoo Finance intraday: publiczne proxy CORS zablokowane (użyj „Wymuś Live (GH ~15s)”)`);
+      } else {
+        const parseYahoo = (ticker, resp) => {
           try {
             const j = JSON.parse(resp.text);
             const meta = j?.chart?.result?.[0]?.meta;
-            if (!meta || !(meta.regularMarketPrice > 0)) return;
+            if (!meta || !(meta.regularMarketPrice > 0)) return false;
             const c = Number(meta.regularMarketPrice);
             const o = Number(meta.regularMarketOpen || c);
             const h = Number(meta.regularMarketDayHigh || Math.max(o, c));
@@ -1284,25 +1327,119 @@
             const stamp = meta.regularMarketTime
               ? formatWarsawStamp(Number(meta.regularMarketTime))
               : { d: new Date().toISOString().slice(0, 10), tm: '', full: new Date().toISOString().slice(0, 10) };
-            out[ticker] = {
-              d: stamp.d,
-              tm: stamp.tm,
-              full: stamp.full,
-              o, h, l, c, v,
-              via: `Yahoo/${resp.proxy}`,
-            };
-            yHits++;
-          } catch (_) {}
-        }));
-      }
-      if (yHits > 0) {
-        state.diagLines.push(`Yahoo Finance intraday: +${yHits}/${yahooTargets.length} kursów`);
-      } else {
-        state.diagLines.push(`Yahoo Finance intraday: brak odpowiedzi z publicznych proxy CORS`);
+            out[ticker] = { d: stamp.d, tm: stamp.tm, full: stamp.full, o, h, l, c, v, via: `Yahoo/${resp.proxy}` };
+            return true;
+          } catch (_) { return false; }
+        };
+
+        if (parseYahoo(probeTicker, probeResp)) yHits++;
+        const rest = yahooTargets.slice(1);
+        const concurrency = 5;
+        for (let i = 0; i < rest.length; i += concurrency) {
+          if (state.userCancelled) break;
+          const batch = rest.slice(i, i + concurrency);
+          setProgress(60 + Math.round(((i + 1) / yahooTargets.length) * 30), `Dociąganie świeżych kursów z Yahoo Finance (${i + 2}/${yahooTargets.length})...`);
+          await Promise.all(batch.map(async (ticker) => {
+            const target = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker + '.WA')}?range=2d&interval=1d&_cb=${cb}`;
+            const resp = await fetchViaCorsProxy(target, isValidYahooJson, 5500);
+            if (resp && parseYahoo(ticker, resp)) yHits++;
+          }));
+        }
+        state.diagLines.push(`Yahoo Finance intraday (${probeResp.proxy}): +${yHits}/${yahooTargets.length} kursów`);
       }
     }
 
     return out;
+  }
+
+  async function triggerGitHubFastRefresh() {
+    const token = ($('inpGhToken').value || '').trim();
+    const repo = ($('inpGhRepo').value.trim() || detectGitHubRepo()).replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    if (!token) {
+      $('ghModal').classList.add('open');
+      return;
+    }
+    if (state.scanning) return;
+    state.scanning = true;
+    state.userCancelled = false;
+    $('btnScan').disabled = true;
+    $('btnGhTrigger').disabled = true;
+    $('btnCancel').disabled = false;
+    $('statusBadge').className = 'pill live';
+    $('statusBadge').textContent = 'GitHub Actions (Fast)...';
+    setProgress(12, 'Zlecanie szybkiej aktualizacji kursów w GitHub Actions (mode: fast)...');
+
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      const beforeTs = Date.now() - 4000;
+      const dispRes = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/update-market.yml/dispatches`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ref: 'main', inputs: { mode: 'fast' } }),
+      });
+      if (!dispRes.ok) {
+        const errTxt = await dispRes.text();
+        throw new Error(`HTTP ${dispRes.status} — sprawdź uprawnienie Actions (Read and write). ${errTxt.slice(0, 120)}`);
+      }
+
+      setProgress(28, 'Workflow zlecony — czekam na start runnera GitHub (~10-25s)...');
+      let finishedOk = false;
+      for (let step = 0; step < 35; step++) {
+        if (state.userCancelled) break;
+        await new Promise((r) => setTimeout(r, 3000));
+        const rRes = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/update-market.yml/runs?per_page=3&t=${Date.now()}`, { headers });
+        if (!rRes.ok) continue;
+        const rJson = await rRes.json();
+        const run = (rJson.workflow_runs || []).find((w) => Date.parse(w.created_at) >= beforeTs);
+        if (!run) continue;
+        if (run.status === 'queued') {
+          setProgress(40, `GitHub Actions: w kolejce (#${run.run_number})...`);
+        } else if (run.status === 'in_progress') {
+          setProgress(Math.min(85, 52 + step * 3), `GitHub Actions: pobieranie świeżych kursów GPW (#${run.run_number})...`);
+        } else if (run.status === 'completed') {
+          if (run.conclusion === 'success') {
+            finishedOk = true;
+            setProgress(92, 'GitHub Actions zakończone sukcesem — wczytuję nowy plik market_data.json...');
+            break;
+          } else {
+            throw new Error(`Workflow zakończył się statusem: ${run.conclusion}`);
+          }
+        }
+      }
+
+      state.scanning = false;
+      $('btnScan').disabled = false;
+      $('btnGhTrigger').disabled = false;
+      $('btnCancel').disabled = true;
+
+      if (state.userCancelled) {
+        finishCancelled();
+        return;
+      }
+      if (!finishedOk) {
+        setProgress(95, 'Workflow jeszcze trwa — wczytuję najnowszy dostępny stan...');
+      }
+      // Wyłącz tymczasowo proxy przy tym odczycie, bo właśnie dostaliśmy świeży GH-JSON prosto z Actions!
+      const prevProxy = $('chkProxy').checked;
+      $('chkProxy').checked = false;
+      await runScan(null);
+      $('chkProxy').checked = prevProxy;
+    } catch (err) {
+      state.diagLines.unshift(`GitHub Dispatch błąd: ${err.message}`);
+      $('diagBox').innerHTML = `<pre>${esc(state.diagLines.join('\n'))}</pre>`;
+      $('statusBadge').className = 'pill red';
+      $('statusBadge').textContent = 'Błąd GitHub Token';
+      setProgress(0, `Nie udało się uruchomić Actions: ${err.message}`);
+      state.scanning = false;
+      $('btnScan').disabled = false;
+      $('btnGhTrigger').disabled = false;
+      $('btnCancel').disabled = true;
+    }
   }
 
   // ===========================================================================
@@ -1999,7 +2136,10 @@
     }
 
     $('diagBox').innerHTML = `<pre>${esc(state.diagLines.join('\n') || 'Brak logów sieciowych.')}</pre>`;
-    setProgress(100, `Zakończono: ${analyzed.length}/${universe.length} spółek przeszło filtr płynności.`);
+    const proxyNote = (cfg.useProxy && cntProxy === 0 && cntGh > 0)
+      ? ' · Proxy CORS zablokowane przez Yahoo/Stooq — użyj „Wymuś Live (GH ~15s)” lub Actions ↗'
+      : '';
+    setProgress(100, `Zakończono: ${analyzed.length}/${universe.length} spółek${proxyNote}`);
     state.scanning = false;
     $('btnScan').disabled = false;
     $('btnCancel').disabled = true;
@@ -2062,6 +2202,18 @@
     runScan(state.rawSnapshot);
   });
 
+  try {
+    const savedTok = localStorage.getItem('gpw_gh_pat');
+    if (savedTok) $('inpGhToken').value = savedTok;
+  } catch (_) {}
+  $('inpGhToken').addEventListener('input', () => {
+    try {
+      const v = $('inpGhToken').value.trim();
+      if (v) localStorage.setItem('gpw_gh_pat', v);
+      else localStorage.removeItem('gpw_gh_pat');
+    } catch (_) {}
+  });
+  $('btnGhTrigger').addEventListener('click', triggerGitHubFastRefresh);
   $('btnScan').addEventListener('click', () => runScan(null));
   $('btnCancel').addEventListener('click', () => { state.userCancelled = true; });
   $('btnCsv').addEventListener('click', exportCsv);
