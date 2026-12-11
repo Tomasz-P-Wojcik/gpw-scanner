@@ -595,6 +595,159 @@ def match_and_dedupe_news(
     return deduped
 
 
+
+# =============================================================================
+# 3B. ANALIZA SENTYMENTU WIADOMOŚCI / ESPI PRZEZ GEMINI API (Z FALLBACKIEM REGEX)
+# =============================================================================
+
+POSITIVE_RX = [
+    (re.compile(r"istotn\w*\s+(umow|zamówien|zlecen|kontrakt)", re.I), 4.5, "Istotna umowa/zlecenie"),
+    (re.compile(r"(podpisani|zawarci)\w*\s+(umow|kontrakt)", re.I), 3.5, "Nowy kontrakt"),
+    (re.compile(r"skup\w*\s+akcji\s+własnych|buyback", re.I), 4.0, "Skup akcji własnych"),
+    (re.compile(r"dywidend\w*|zaliczk\w*\s+na\s+poczet\s+dywidend", re.I), 3.5, "Dywidenda"),
+    (re.compile(r"rekomendacj\w*\s+[\"„]?kupuj|podwyższ\w*\s+cen[ęy]\s+docelow", re.I), 4.5, "Rekomendacja Kupuj"),
+    (re.compile(r"wzrost\w*\s+(przychod|ebitda|zysk|sprzedaż)", re.I), 3.5, "Wzrost wyników"),
+    (re.compile(r"rekordow\w*\s+(wynik|przychod|zysk|ebitda|sprzedaż|portfel)", re.I), 4.0, "Rekordowe wyniki"),
+    (re.compile(r"awans\w*\s+do\s+(wig20|mwig40)|wejści\w*\s+do\s+indeks", re.I), 4.0, "Awans w indeksie"),
+]
+
+NEGATIVE_RX = [
+    (re.compile(r"strat[aąy]\s+netto|pogłębi\w*\s+strat|załamani\w*\s+ebitda", re.I), -5.5, "Strata / słabe wyniki"),
+    (re.compile(r"emisj\w*\s+akcji|podwyższeni\w*\s+kapitału|rozwodnieni|nowych\s+akcji", re.I), -5.0, "Ryzyko rozwodnienia"),
+    (re.compile(r"\babb\b|przyspieszon\w*\s+budow\w*\s+księgi|sprzedaż\w*\s+pakietu\s+akcji", re.I), -4.5, "ABB / podaż akcji"),
+    (re.compile(r"kar[aęy]\s+(knf|uokik|sec|pieniężn|finansow)", re.I), -5.0, "Ryzyko regulacyjne"),
+    (re.compile(r"wezwani\w*\s+na\s+akcje|wycofani\w*\s+z\s+obrotu|delisting", re.I), -7.0, "Wezwanie / delisting"),
+    (re.compile(r"spadek\s+(przychod|ebitda|zysk|sprzedaż)", re.I), -3.5, "Spadek wyników"),
+]
+
+
+def score_news_regex_fallback(news_list: List[Dict[str, str]], days: int = NEWS_DAYS) -> Dict[str, Any]:
+    today = dt.date.today()
+    raw_sum = 0.0
+    flags = set()
+    for it in news_list:
+        title = it.get("title") or ""
+        try:
+            d = dt.date.fromisoformat((it.get("date") or "")[:10])
+        except Exception:
+            d = today
+        age = max(0, (today - d).days)
+        if age > days:
+            continue
+        mult = 1.4 if age <= 7 else (1.0 if age <= 16 else 0.7)
+        s = 0.0
+        for rx, w, lbl in POSITIVE_RX:
+            if rx.search(title):
+                s += w
+        for rx, w, lbl in NEGATIVE_RX:
+            if rx.search(title):
+                s += w
+                if w <= -4.5:
+                    flags.add(lbl)
+        raw_sum += s * mult
+    score_30 = round(max(0.0, min(30.0, 15.0 + raw_sum)), 1)
+    return {
+        "news_score_30": score_30,
+        "summary_pl": "",
+        "red_flags": sorted(flags),
+        "engine": "regex",
+    }
+
+
+def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: str) -> Tuple[int, str]:
+    """
+    Wysyła nagłówki spółek w paczkach po 25 do Gemini API (structured JSON output).
+    Zwraca (liczba_ocenionych_spółek, status_opis).
+    """
+    candidates = []
+    for ticker, rec in stocks_out.items():
+        news = rec.get("news") or []
+        if not news:
+            continue
+        candidates.append({
+            "ticker": ticker,
+            "name": rec.get("name", ticker),
+            "headlines": [f"{n.get('date','')} | {n.get('title','')}" for n in news[:6]],
+        })
+
+    if not candidates:
+        return 0, "brak nagłówków"
+
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent"
+    scored_count = 0
+    batch_size = 25
+
+    system_prompt = (
+        "Jesteś analitykiem GPW. Oceń wyłącznie na podstawie podanych nagłówków ESPI/wiadomości "
+        "(uwzględniając duplikaty — nie podbijaj oceny za ten sam news z 3 portali!). "
+        "Dla każdej spółki zwróć obiekt JSON: ticker, news_score_30 (liczba 0..30, gdzie 15=neutralnie, "
+        ">20=silny pozytywny katalizator, <10=negatywnie), summary_pl (max 12 słów po polsku), "
+        "red_flags (lista krótkich flag np. ['Emisja akcji', 'Strata netto', 'Wezwanie/delisting'])."
+    )
+
+    for i in range(0, len(candidates), batch_size):
+        chunk = candidates[i : i + batch_size]
+        body = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"parts": [{"text": json.dumps(chunk, ensure_ascii=False)}]}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "ticker": {"type": "STRING"},
+                            "news_score_30": {"type": "NUMBER"},
+                            "summary_pl": {"type": "STRING"},
+                            "red_flags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        },
+                        "required": ["ticker", "news_score_30", "summary_pl", "red_flags"],
+                    },
+                },
+            },
+        }
+        raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=raw_body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            txt = (
+                data.get("candidates", [{}])[0]
+                .get("content", {})
+                .get("parts", [{}])[0]
+                .get("text", "")
+            )
+            parsed = json.loads(txt)
+            if not isinstance(parsed, list):
+                continue
+            for row in parsed:
+                t = str(row.get("ticker", "")).upper()
+                if t not in stocks_out:
+                    continue
+                sc_val = float(row.get("news_score_30", 15.0))
+                sc_val = round(max(0.0, min(30.0, sc_val)), 1)
+                stocks_out[t]["llm_news"] = {
+                    "news_score_30": sc_val,
+                    "summary_pl": str(row.get("summary_pl", ""))[:160],
+                    "red_flags": [str(x)[:60] for x in (row.get("red_flags") or [])[:5]],
+                    "engine": f"gemini:{model}",
+                }
+                scored_count += 1
+        except Exception as exc:
+            print(f"      [Gemini fallback] Paczka {i//batch_size + 1}: {exc}", file=sys.stderr)
+
+    return scored_count, f"gemini:{model}"
+
 # =============================================================================
 # 4. GŁÓWNY PRZEBIEG I ZAPIS ATOMOWY
 # =============================================================================
@@ -730,6 +883,19 @@ def main() -> int:
                 stocks_out[ticker] = prev_copy
                 reused_prev += 1
 
+    # Analiza LLM (Gemini API) w trybie FULL — z automatycznym fallbackiem na regex
+    gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    gemini_model = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    llm_used = int(prev_snapshot.get("llm_scored_count") or 0) if fast_mode else 0
+    llm_engine = str(prev_snapshot.get("llm_engine") or "regex") if fast_mode else "regex"
+    if not fast_mode and gemini_key:
+        print(f"[3b/4] Oceniam nagłówki ESPI/newsów przez Gemini ({gemini_model})...")
+        llm_used, llm_engine = analyze_news_with_gemini(stocks_out, gemini_key, gemini_model)
+        print(f"       Gemini oceniło {llm_used} spółek.")
+    for t, rec in stocks_out.items():
+        if "llm_news" not in rec:
+            rec["llm_news"] = score_news_regex_fallback(rec.get("news") or [], NEWS_DAYS)
+
     # Fallback dla benchmarku WIG (20d): jeśli Yahoo/Stooq nie podały indeksu, wylicz medianę 20d z WIG20
     if not benchmark or benchmark.get("ret20d") is None:
         wig20_rets = []
@@ -757,7 +923,9 @@ def main() -> int:
         "updated_at": now_warsaw,
         "generated_at": now_warsaw,
         "mode": "fast" if fast_mode else "full",
-        "source": "GitHub Actions (Yahoo Meta + Stooq Live Intraday" + (")" if fast_mode else " + ESPI RSS)"),
+        "source": "GitHub Actions (Yahoo Meta + Stooq Live Intraday" + (")" if fast_mode else f" + ESPI RSS + {llm_engine}"),
+        "llm_engine": llm_engine,
+        "llm_scored_count": llm_used,
         "benchmark": benchmark,
         "benchmark_ret20": benchmark.get("ret20d", 0.0),
         "count": len(stocks_out),
