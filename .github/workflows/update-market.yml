@@ -35,9 +35,12 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Pobranie aktualnych kursów GPW
+      - name: Pobranie aktualnych kursów GPW i analiza ESPI (LLM/regex)
         env:
           FETCH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'full' }}
+          # Sekret GEMINI_API_KEY (opcjonalny — bez niego działa fallback regex)
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
         run: python scripts/fetch_market.py
 
       - name: Commit i push data/market_data.json
