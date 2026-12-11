@@ -636,9 +636,10 @@
     </div>
   </div>
   <div class="actions">
-    <button id="btnScan" class="primary">Odśwież i skanuj rynek</button>
+    <button id="btnScan" class="primary">Odśwież kursy teraz</button>
     <button id="btnCancel" class="danger" disabled>Anuluj</button>
-    <button id="btnGhInfo">Status GitHub / Pomoc</button>
+    <a id="lnkActions" class="btn" href="https://github.com/Tomasz-P-Wojcik/gpw-scanner/actions/workflows/update-market.yml" target="_blank" rel="noopener">GitHub Actions ↗</a>
+    <button id="btnGhInfo">Diagnostyka</button>
   </div>
 </header>
 
@@ -649,7 +650,8 @@
         <span id="statusBadge" class="pill neutral">Gotowy</span>
         <span id="benchInfo">Benchmark WIG (20d): —</span>
         <span id="countsInfo">GH-JSON: 0 · LIVE: 0 · DEMO: 0</span>
-        <span id="updatedInfo">Stan danych: —</span>
+        <span id="updatedInfo">Plik GH-JSON: —</span>
+        <span id="latestQuoteInfo" style="color:#7dd3fc;font-weight:600;">Najnowszy kurs GPW (-15m): —</span>
       </div>
       <div class="status-right">
         <select id="autoRefresh" title="Auto-odświeżanie">
@@ -739,8 +741,8 @@
       </label>
 
       <label class="toggle-row">
-        <span>2. Zapasowe proxy CORS (intraday)</span>
-        <input id="chkProxy" type="checkbox">
+        <span>2. Świeże kursy na klik (Stooq/Yahoo CORS)</span>
+        <input id="chkProxy" type="checkbox" checked>
       </label>
 
       <div class="field">
@@ -1107,7 +1109,7 @@
   }
 
   // ===========================================================================
-  // 5. POBIERANIE DANYCH: GH-JSON (LOCAL + RAW) -> OPCJONALNE PROXY
+  // 5. POBIERANIE DANYCH: GH-JSON (BEZ CACHE CDN) + LIVE INTRADAY (3x PROXY)
   // ===========================================================================
   async function loadGitHubSnapshot() {
     const ts = Date.now();
@@ -1115,17 +1117,32 @@
     const urls = [
       { label: 'local ./data/market_data.json', url: `./data/market_data.json?t=${ts}` },
     ];
+
     if (repo.includes('/')) {
+      // Pobierz SHA najnowszego commita na main, aby w 100% ominąć 5-minutowy cache CDN raw.githubusercontent.com
+      let latestSha = null;
+      try {
+        const cRes = await fetchWithTimeout(`https://api.github.com/repos/${repo}/commits/main?t=${ts}`, 4500);
+        if (cRes.ok) {
+          const cJson = await cRes.json();
+          if (cJson && cJson.sha) {
+            latestSha = cJson.sha;
+            state.diagLines.push(`GitHub API commits/main: SHA ${latestSha.slice(0, 7)}`);
+          }
+        }
+      } catch (_) {}
+
+      const ref = latestSha || 'main';
       urls.push({
-        label: `GitHub Raw (${repo})`,
-        url: `https://raw.githubusercontent.com/${repo}/main/data/market_data.json?t=${ts}`,
+        label: `GitHub Raw (${repo}@${latestSha ? latestSha.slice(0, 7) : 'main'})`,
+        url: `https://raw.githubusercontent.com/${repo}/${ref}/data/market_data.json?t=${ts}`,
       });
     }
 
     const candidates = [];
     await Promise.all(urls.map(async (u) => {
       try {
-        const res = await fetchWithTimeout(u.url, 8000);
+        const res = await fetchWithTimeout(u.url, 8500);
         if (!res.ok) {
           state.diagLines.push(`${u.label}: HTTP ${res.status}`);
           return;
@@ -1133,7 +1150,7 @@
         const json = await res.json();
         if (json && json.stocks && Object.keys(json.stocks).length > 0) {
           const parsedTime = Date.parse(json.updated_at || json.generated_at || '') || 0;
-          state.diagLines.push(`${u.label}: OK (${Object.keys(json.stocks).length} spółek, stan ${json.updated_at || 'brak daty'})`);
+          state.diagLines.push(`${u.label}: OK (${Object.keys(json.stocks).length} spółek, plik ${json.updated_at || 'brak daty'})`);
           candidates.push({ label: u.label, json, parsedTime });
         } else {
           state.diagLines.push(`${u.label}: pusty obiekt stocks`);
@@ -1148,40 +1165,143 @@
     return candidates[0];
   }
 
-  async function fetchStooqIntradayViaProxy(tickers) {
-    // Opcjonalne doładowanie kursów intraday ze Stooq przez AllOrigins (1 zapytanie na 20 spółek)
+  const CORS_PROXIES = [
+    { name: 'corsproxy.io', build: (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}` },
+    { name: 'allorigins', build: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
+    { name: 'codetabs', build: (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}` },
+  ];
+
+  async function fetchViaCorsProxy(targetUrl, timeoutMs = 6500) {
+    for (const px of CORS_PROXIES) {
+      if (state.userCancelled) return null;
+      try {
+        const res = await fetchWithTimeout(px.build(targetUrl), timeoutMs);
+        if (!res.ok) continue;
+        const txt = await res.text();
+        if (txt && txt.length > 12) return { proxy: px.name, text: txt };
+      } catch (_) {
+        // spróbuj kolejnego pośrednika
+      }
+    }
+    return null;
+  }
+
+  function formatWarsawStamp(unixSec) {
+    try {
+      const d = new Date(unixSec * 1000);
+      const parts = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Europe/Warsaw',
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+      const dateStr = `${get('year')}-${get('month')}-${get('day')}`;
+      const timeStr = `${get('hour')}:${get('minute')}`;
+      return { d: dateStr, tm: timeStr, full: `${dateStr} ${timeStr}` };
+    } catch (_) {
+      const iso = new Date(unixSec * 1000).toISOString();
+      return { d: iso.slice(0, 10), tm: iso.slice(11, 16), full: iso.slice(0, 16).replace('T', ' ') };
+    }
+  }
+
+  async function fetchLiveIntradayQuotes(tickers) {
     const out = {};
+    const cb = Date.now();
+    let stooqHits = 0;
+    let stooqLimited = false;
+
+    // 1) Najpierw paczkowo Stooq (tylko 1 zapytanie na 20 spółek = błyskawicznie dla WIG20!)
     const chunkSize = 20;
     for (let i = 0; i < tickers.length; i += chunkSize) {
       if (state.userCancelled) break;
       const chunk = tickers.slice(i, i + chunkSize).map((t) => t.toLowerCase()).join('+');
-      const target = `https://stooq.pl/q/l/?s=${chunk}&f=sd2t2ohlcv&h&e=csv`;
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`;
-      try {
-        const res = await fetchWithTimeout(proxyUrl, 7000);
-        if (!res.ok) continue;
-        const txt = await res.text();
-        if (!txt || txt.includes('Exceeded')) continue;
-        const lines = txt.trim().split(/\r?\n/);
-        for (let r = 1; r < lines.length; r++) {
-          const cols = lines[r].split(',');
-          if (cols.length < 8) continue;
-          const sym = cols[0].trim().toUpperCase().split('.')[0];
-          const d = cols[1].trim();
-          const tm = cols[2].trim();
-          const o = parseFloat(cols[3]);
-          const h = parseFloat(cols[4]);
-          const l = parseFloat(cols[5]);
-          const c = parseFloat(cols[6]);
-          const v = parseInt(cols[7], 10) || 0;
-          if (sym && d && d !== 'N/D' && Number.isFinite(c) && c > 0) {
-            out[sym] = { d, tm, o: Number.isFinite(o) ? o : c, h: Number.isFinite(h) ? h : c, l: Number.isFinite(l) ? l : c, c, v };
-          }
+      const target = `https://stooq.pl/q/l/?s=${chunk}&f=sd2t2ohlcv&h&e=csv&_cb=${cb}`;
+      const resp = await fetchViaCorsProxy(target, 6500);
+      if (!resp) continue;
+      if (resp.text.includes('Exceeded')) {
+        stooqLimited = true;
+        state.diagLines.push(`Stooq intraday (${resp.proxy}): limit zapytań na IP proxy — przełączam na Yahoo Finance`);
+        break;
+      }
+      const lines = resp.text.trim().split(/\r?\n/);
+      let chunkOk = 0;
+      for (let r = 1; r < lines.length; r++) {
+        const cols = lines[r].split(',');
+        if (cols.length < 8) continue;
+        const sym = cols[0].trim().toUpperCase().split('.')[0];
+        const d = cols[1].trim();
+        const tm = cols[2].trim();
+        const o = parseFloat(cols[3]);
+        const h = parseFloat(cols[4]);
+        const l = parseFloat(cols[5]);
+        const c = parseFloat(cols[6]);
+        const v = parseInt(cols[7], 10) || 0;
+        if (sym && d && d !== 'N/D' && Number.isFinite(c) && c > 0) {
+          const tmClean = tm && tm !== 'N/D' ? tm.slice(0, 5) : '';
+          out[sym] = {
+            d,
+            tm: tmClean,
+            full: `${d} ${tmClean}`.trim(),
+            o: Number.isFinite(o) ? o : c,
+            h: Number.isFinite(h) ? h : c,
+            l: Number.isFinite(l) ? l : c,
+            c,
+            v,
+            via: `Stooq/${resp.proxy}`,
+          };
+          chunkOk++;
+          stooqHits++;
         }
-      } catch (_) {
-        // cicho przejdź dalej
+      }
+      if (chunkOk > 0) {
+        state.diagLines.push(`Stooq intraday (${resp.proxy}): +${chunkOk} kursów`);
       }
     }
+
+    // 2) Fallback Yahoo Finance v8 (jeśli Stooq nie odpowiedział lub proxy ma limit dzienny)
+    const missing = tickers.filter((t) => !out[t]);
+    const yahooTargets = missing.slice(0, 25); // bezpieczny limit dla szybkiego odświeżenia w przeglądarce
+    if (yahooTargets.length > 0 && (stooqHits === 0 || stooqLimited || tickers.length <= 25)) {
+      let yHits = 0;
+      const concurrency = 5;
+      for (let i = 0; i < yahooTargets.length; i += concurrency) {
+        if (state.userCancelled) break;
+        const batch = yahooTargets.slice(i, i + concurrency);
+        setProgress(60 + Math.round((i / yahooTargets.length) * 30), `Dociąganie świeżych kursów z Yahoo Finance (${i + 1}/${yahooTargets.length})...`);
+        await Promise.all(batch.map(async (ticker) => {
+          const target = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker + '.WA')}?range=2d&interval=1d&_cb=${cb}`;
+          const resp = await fetchViaCorsProxy(target, 6000);
+          if (!resp) return;
+          try {
+            const j = JSON.parse(resp.text);
+            const meta = j?.chart?.result?.[0]?.meta;
+            if (!meta || !(meta.regularMarketPrice > 0)) return;
+            const c = Number(meta.regularMarketPrice);
+            const o = Number(meta.regularMarketOpen || c);
+            const h = Number(meta.regularMarketDayHigh || Math.max(o, c));
+            const l = Number(meta.regularMarketDayLow || Math.min(o, c));
+            const v = Number(meta.regularMarketVolume || 0);
+            const stamp = meta.regularMarketTime
+              ? formatWarsawStamp(Number(meta.regularMarketTime))
+              : { d: new Date().toISOString().slice(0, 10), tm: '', full: new Date().toISOString().slice(0, 10) };
+            out[ticker] = {
+              d: stamp.d,
+              tm: stamp.tm,
+              full: stamp.full,
+              o, h, l, c, v,
+              via: `Yahoo/${resp.proxy}`,
+            };
+            yHits++;
+          } catch (_) {}
+        }));
+      }
+      if (yHits > 0) {
+        state.diagLines.push(`Yahoo Finance intraday: +${yHits}/${yahooTargets.length} kursów`);
+      } else {
+        state.diagLines.push(`Yahoo Finance intraday: brak odpowiedzi z publicznych proxy CORS`);
+      }
+    }
+
     return out;
   }
 
@@ -1774,11 +1894,11 @@
 
     setProgress(45, snapshot ? `Wczytano snapshot (${ghLabel || 'JSON'}) — sprawdzanie kursów...` : 'Brak pliku market_data.json — sprawdzanie alternatyw...');
 
-    // Opcjonalnie dociągnij świeże kursy intraday Stooq przez proxy
+    // Dociągnij najświeższe kursy intraday (Stooq / Yahoo przez kaskadę 3 proxy CORS)
     let proxyQuotes = {};
-    if (cfg.useProxy) {
-      setProgress(60, 'Dociąganie kursów intraday przez proxy CORS (Stooq)...');
-      proxyQuotes = await fetchStooqIntradayViaProxy(universe.map((u) => u.ticker));
+    if (cfg.useProxy && !overrideSnapshot) {
+      setProgress(55, `Odświeżanie bieżących kursów intraday (${universe.length} spółek)...`);
+      proxyQuotes = await fetchLiveIntradayQuotes(universe.map((u) => u.ticker));
     }
 
     if (state.userCancelled) {
@@ -1803,28 +1923,31 @@
         cntDemo++;
       }
 
-      // Jeśli proxy zwróciło świeższy kurs intraday, scal go do ostatniej świecy
+      // Jeśli proxy zwróciło świeższy (lub nowszy godzinowo) kurs intraday, scal go do ostatniej świecy
       const pq = proxyQuotes[u.ticker];
       if (pq && pq.c > 0 && rec.bars && rec.bars.length >= 2) {
         const last = rec.bars[rec.bars.length - 1];
-        if (pq.d >= last.d) {
+        const existingStamp = String(rec.quote_time || last.d || '');
+        const isFresherOrDemo = rec.sourceTag === 'DEMO' || (pq.d > last.d) || (pq.d === last.d && pq.full >= existingStamp);
+        if (isFresherOrDemo) {
           if (pq.d === last.d) {
             rec.bars[rec.bars.length - 1] = {
               d: pq.d,
-              o: pq.o,
-              h: Math.max(pq.h, last.h, pq.c),
-              l: Math.min(pq.l, last.l, pq.c),
+              o: pq.o || last.o,
+              h: Math.max(pq.h || pq.c, last.h, pq.c),
+              l: Math.min(pq.l || pq.c, last.l, pq.c),
               c: pq.c,
-              v: Math.max(pq.v, last.v || 0),
+              v: Math.max(pq.v || 0, last.v || 0),
             };
           } else {
             rec.bars.push({ d: pq.d, o: pq.o, h: pq.h, l: pq.l, c: pq.c, v: pq.v });
           }
           rec.price = pq.c;
-          rec.open_price = pq.o;
+          rec.open_price = pq.o || last.o;
           rec.prev_close = rec.bars[rec.bars.length - 2].c;
-          rec.quote_time = `${pq.d} ${pq.tm.slice(0, 5)}`.trim();
+          rec.quote_time = pq.full;
           if (rec.sourceTag === 'DEMO') cntDemo--;
+          else if (rec.sourceTag === 'GH-JSON' || rec.sourceTag === 'GH-STALE') cntGh--;
           rec.sourceTag = 'LIVE-PROXY';
           cntProxy++;
         }
@@ -1847,9 +1970,16 @@
     renderTable();
 
     const updatedTxt = snapshot?.updated_at ? snapshot.updated_at.replace('T', ' ').slice(0, 16) : 'brak (tryb DEMO)';
+    const quoteTimes = analyzed.map((a) => String(a.quoteTime || '')).filter((t) => /^\d{4}-\d{2}-\d{2}/.test(t) && !t.includes('DEMO')).sort();
+    const newestQuote = quoteTimes.length ? quoteTimes[quoteTimes.length - 1] : 'brak';
     $('benchInfo').textContent = `Benchmark WIG (20d): ${fmtPct(benchRet20)}`;
     $('countsInfo').textContent = `GH-JSON: ${cntGh} · LIVE-PROXY: ${cntProxy} · DEMO: ${cntDemo}`;
-    $('updatedInfo').textContent = `Stan danych: ${updatedTxt}`;
+    $('updatedInfo').textContent = `Plik GH-JSON: ${updatedTxt}`;
+    $('latestQuoteInfo').textContent = `Najnowszy kurs GPW (-15m): ${newestQuote}`;
+    const repoClean = ($('inpGhRepo').value.trim() || detectGitHubRepo()).replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
+    if (repoClean.includes('/')) {
+      $('lnkActions').href = `https://github.com/${repoClean}/actions/workflows/update-market.yml`;
+    }
 
     if (cntGh > 0 || cntProxy > 0) {
       $('statusBadge').className = 'pill green';
@@ -1965,7 +2095,7 @@
     $('inpWeightTa').value = 70;
     $('inpWeightNews').value = 30;
     $('chkGhJson').checked = true;
-    $('chkProxy').checked = false;
+    $('chkProxy').checked = true;
     runScan(state.rawSnapshot);
   });
 
