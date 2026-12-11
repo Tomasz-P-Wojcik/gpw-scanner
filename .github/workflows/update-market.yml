@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Tryb: fast (~10s, same aktualne kursy) lub full (~45s, kursy + ESPI)'
+        description: 'Tryb: fast (~15s, same aktualne kursy) lub full (~45s, kursy + ESPI + Gemini AI)'
         required: false
         default: 'fast'
         type: choice
@@ -12,7 +12,9 @@ on:
           - fast
           - full
   schedule:
-    # Co 15 minut w dni robocze (pon-pt) w godzinach 07:00-16:45 UTC
+    # Co 15 minut w dni robocze (pon-pt) w godzinach 07:00-16:45 UTC:
+    # - 3x dziennie (07:00, 11:00, 15:00 UTC) uruchamia tryb FULL (świece + ESPI + Gemini LLM)
+    # - w pozostałych cyklach co 15 min uruchamia szybki tryb FAST (same kursy, zero zużycia limitu LLM)
     - cron: '*/15 7-16 * * 1-5'
 
 permissions:
@@ -35,12 +37,30 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Pobranie aktualnych kursów GPW i analiza ESPI (LLM/regex)
+      - name: Wybór trybu aktualizacji (fast / full)
+        id: mode_step
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MODE="${{ inputs.mode || 'fast' }}"
+          else
+            HOUR=$(date -u +%H)
+            MIN=$(date -u +%M)
+            if [ "$MIN" -lt 15 ] && { [ "$HOUR" = "07" ] || [ "$HOUR" = "11" ] || [ "$HOUR" = "15" ]; }; then
+              MODE="full"
+            else
+              MODE="fast"
+            fi
+          fi
+          echo "fetch_mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "Wybrany tryb: $MODE"
+
+      - name: Pobranie aktualnych kursów GPW i analiza ESPI (Gemini AI / regex)
         env:
-          FETCH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'full' }}
+          FETCH_MODE: ${{ steps.mode_step.outputs.fetch_mode }}
           # Sekret GEMINI_API_KEY (opcjonalny — bez niego działa fallback regex)
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-2.5-flash
+          # 'auto' automatycznie wybiera najnowszy dostępny model Gemini Flash przez ListModels
+          GEMINI_MODEL: auto
         run: python scripts/fetch_market.py
 
       - name: Commit i push data/market_data.json
@@ -52,7 +72,7 @@ jobs:
             echo "Brak nowych zmian w data/market_data.json — pomijam commit."
           else
             BRANCH=$(git branch --show-current)
-            git commit -m "chore(data): aktualizacja notowań GPW"
+            git commit -m "chore(data): aktualizacja notowań GPW (${{ steps.mode_step.outputs.fetch_mode }})"
             git pull --rebase origin "$BRANCH"
             git push origin "$BRANCH"
           fi
