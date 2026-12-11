@@ -160,7 +160,7 @@ HEADERS = {
 
 NEWS_DAYS = 30
 MAX_NEWS_PER_STOCK = 8
-MAX_WORKERS = 8
+MAX_WORKERS = 12
 OUT_PATH = Path("data") / "market_data.json"
 
 
@@ -225,8 +225,11 @@ def fetch_stooq_live_batch(tickers_with_aliases: List[Tuple[str, List[str]]]) ->
         chunk = symbols[i : i + chunk_size]
         joined = "+".join(urllib.parse.quote(s) for s in chunk)
         url = f"https://stooq.pl/q/l/?s={joined}&f=sd2t2ohlcv&h&e=csv"
-        txt = http_get_text(url, timeout=12, retries=1)
+        txt = http_get_text(url, timeout=5, retries=0)
         if not txt or "Exceeded" in txt:
+            if i == 0:
+                # Stooq blokuje lub odrzuca IP tego runnera — nie marnuj czasu na kolejne paczki
+                break
             continue
         try:
             reader = csv.DictReader(io.StringIO(txt))
@@ -360,7 +363,7 @@ def fetch_stooq_bars(ticker: str) -> Optional[List[Dict[str, Any]]]:
     cutoff = (dt.date.today() - dt.timedelta(days=370)).strftime("%Y-%m-%d")
     for sym in (ticker.lower(), f"{ticker.lower()}.pl"):
         url = f"https://stooq.pl/q/d/l/?s={urllib.parse.quote(sym)}&i=d"
-        txt = http_get_text(url, timeout=12, retries=1)
+        txt = http_get_text(url, timeout=5, retries=0)
         if not txt or "Exceeded" in txt or len(txt.splitlines()) < 35:
             continue
         try:
@@ -560,7 +563,7 @@ def fetch_company_google_news(name: str, days: int = NEWS_DAYS) -> List[Dict[str
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": q, "hl": "pl", "gl": "PL", "ceid": "PL:pl"}
     )
-    txt = http_get_text(url, timeout=10, retries=1)
+    txt = http_get_text(url, timeout=6, retries=0)
     return parse_rss_headlines(txt or "", "GoogleNews/ESPI", cutoff)
 
 
@@ -654,99 +657,281 @@ def score_news_regex_fallback(news_list: List[Dict[str, str]], days: int = NEWS_
     }
 
 
+def list_available_gemini_models(api_key: str) -> List[str]:
+    """
+    Odpytuje oficjalny endpoint GET /v1beta/models, aby pobrać aktualną listę
+    modeli obsługujących generateContent dostępnych dla podanego klucza API.
+    """
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:240].replace("\n", " ")
+        except Exception:
+            pass
+        print(f"      [Gemini ListModels] HTTP {exc.code}: {detail}", file=sys.stderr)
+        return []
+    except Exception as exc:
+        print(f"      [Gemini ListModels] Błąd połączenia: {exc}", file=sys.stderr)
+        return []
+
+    excluded_tokens = ("tts", "image", "audio", "live", "embedding", "aqa", "imagen", "veo", "robotics", "computer-use", "vision")
+    available: List[str] = []
+    for m in data.get("models") or []:
+        methods = m.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        raw_name = str(m.get("name") or "")
+        short_name = raw_name.split("/")[-1].strip()
+        low = short_name.lower()
+        if not low.startswith("gemini"):
+            continue
+        if any(tok in low for tok in excluded_tokens):
+            continue
+        available.append(short_name)
+    return available
+
+
+def build_gemini_model_candidates(api_key: str, requested_model: str) -> List[str]:
+    req_clean = (requested_model or "").strip().split("/")[-1]
+    discovered = list_available_gemini_models(api_key)
+    if discovered:
+        print(f"      [Gemini] Wykryto {len(discovered)} modeli generateContent: {', '.join(discovered[:8])}")
+
+    priority_defaults = [
+        "gemini-2.5-flash",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3-flash",
+        "gemini-3.0-flash",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+    ]
+
+    candidates: List[str] = []
+
+    def add_unique(name: str) -> None:
+        if name and name not in candidates:
+            candidates.append(name)
+
+    if discovered:
+        disc_set = set(discovered)
+        # 1. Jeśli jawnie wybrany model istnieje na liście dostępnych — użyj go jako pierwszego
+        if req_clean and req_clean.lower() != "auto" and req_clean in disc_set:
+            add_unique(req_clean)
+        # 2. Preferowane modele Flash z listy priorytetów (tylko te realnie dostępne!)
+        for pm in priority_defaults:
+            if pm in disc_set:
+                add_unique(pm)
+        # 3. Pozostałe wykryte modele Flash (stabilne przed preview/exp, nowsze przed starszymi)
+        flashes = sorted(
+            [m for m in discovered if "flash" in m.lower()],
+            key=lambda s: ("exp" in s.lower(), "preview" in s.lower(), s),
+        )
+        # Preferuj wyższe wersje (np. 3.x / 2.5 przed 1.5), zachowując stabilne wyżej
+        flashes.sort(key=lambda s: ("exp" in s.lower(), -float((re.search(r"gemini-(\d+(?:\.\d+)?)", s.lower()) or ["", "0"])[1])))
+        for fm_name in flashes:
+            add_unique(fm_name)
+        # 4. Ostatecznie dowolny wykryty model Gemini Pro / inny
+        for other in discovered:
+            add_unique(other)
+    else:
+        # Fallback, gdyby ListModels chwilowo nie odpowiedział
+        if req_clean and req_clean.lower() != "auto":
+            add_unique(req_clean)
+        for pm in priority_defaults:
+            add_unique(pm)
+
+    return candidates[:6]
+
+
+def extract_json_array(txt: str) -> Optional[List[Dict[str, Any]]]:
+    s = (txt or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+        s = re.sub(r"\s*```$", "", s)
+    try:
+        parsed = json.loads(s)
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            for v in parsed.values():
+                if isinstance(v, list):
+                    return v
+    except Exception:
+        pass
+    m = re.search(r"\[.*\]", s, flags=re.S)
+    if m:
+        try:
+            parsed = json.loads(m.group(0))
+            if isinstance(parsed, list):
+                return parsed
+        except Exception:
+            pass
+    return None
+
+
 def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: str) -> Tuple[int, str]:
     """
     Wysyła nagłówki spółek w paczkach po 25 do Gemini API (structured JSON output).
+    Automatycznie wykrywa dostępne modele przez ListModels i przełącza się w razie 404/400.
     Zwraca (liczba_ocenionych_spółek, status_opis).
     """
-    candidates = []
+    candidates_stocks = []
     for ticker, rec in stocks_out.items():
         news = rec.get("news") or []
         if not news:
             continue
-        candidates.append({
+        candidates_stocks.append({
             "ticker": ticker,
             "name": rec.get("name", ticker),
             "headlines": [f"{n.get('date','')} | {n.get('title','')}" for n in news[:6]],
         })
 
-    if not candidates:
-        return 0, "brak nagłówków"
+    if not candidates_stocks:
+        return 0, "regex"
 
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent"
-    scored_count = 0
-    batch_size = 25
+    model_candidates = build_gemini_model_candidates(api_key, model)
+    if not model_candidates:
+        return 0, "regex"
 
     system_prompt = (
         "Jesteś analitykiem GPW. Oceń wyłącznie na podstawie podanych nagłówków ESPI/wiadomości "
         "(uwzględniając duplikaty — nie podbijaj oceny za ten sam news z 3 portali!). "
-        "Dla każdej spółki zwróć obiekt JSON: ticker, news_score_30 (liczba 0..30, gdzie 15=neutralnie, "
-        ">20=silny pozytywny katalizator, <10=negatywnie), summary_pl (max 12 słów po polsku), "
-        "red_flags (lista krótkich flag np. ['Emisja akcji', 'Strata netto', 'Wezwanie/delisting'])."
+        "Zwróć wyłącznie tablicę JSON obiektów o polach: ticker (string), "
+        "news_score_30 (liczba 0..30, gdzie 15=neutralnie, >20=silny pozytywny katalizator, <10=negatywnie), "
+        "summary_pl (max 12 słów po polsku), "
+        "red_flags (lista krótkich flag np. ['Emisja akcji', 'Strata netto', 'Wezwanie/delisting'] lub [])."
     )
 
-    for i in range(0, len(candidates), batch_size):
-        chunk = candidates[i : i + batch_size]
+    response_schema = {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT",
+            "properties": {
+                "ticker": {"type": "STRING"},
+                "news_score_30": {"type": "NUMBER"},
+                "summary_pl": {"type": "STRING"},
+                "red_flags": {"type": "ARRAY", "items": {"type": "STRING"}},
+            },
+            "required": ["ticker", "news_score_30", "summary_pl", "red_flags"],
+        },
+    }
+
+    def call_batch(active_model: str, chunk: List[Dict[str, Any]], use_schema: bool = True) -> List[Dict[str, Any]]:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(active_model, safe='')}:generateContent"
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        }
+        if use_schema:
+            gen_cfg["responseSchema"] = response_schema
         body = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"parts": [{"text": json.dumps(chunk, ensure_ascii=False)}]}],
-            "generationConfig": {
-                "temperature": 0.1,
-                "responseMimeType": "application/json",
-                "responseSchema": {
-                    "type": "ARRAY",
-                    "items": {
-                        "type": "OBJECT",
-                        "properties": {
-                            "ticker": {"type": "STRING"},
-                            "news_score_30": {"type": "NUMBER"},
-                            "summary_pl": {"type": "STRING"},
-                            "red_flags": {"type": "ARRAY", "items": {"type": "STRING"}},
-                        },
-                        "required": ["ticker", "news_score_30", "summary_pl", "red_flags"],
-                    },
-                },
-            },
+            "generationConfig": gen_cfg,
         }
-        raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             endpoint,
-            data=raw_body,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "x-goog-api-key": api_key,
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            txt = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            parsed = json.loads(txt)
-            if not isinstance(parsed, list):
-                continue
-            for row in parsed:
-                t = str(row.get("ticker", "")).upper()
-                if t not in stocks_out:
-                    continue
-                sc_val = float(row.get("news_score_30", 15.0))
-                sc_val = round(max(0.0, min(30.0, sc_val)), 1)
-                stocks_out[t]["llm_news"] = {
-                    "news_score_30": sc_val,
-                    "summary_pl": str(row.get("summary_pl", ""))[:160],
-                    "red_flags": [str(x)[:60] for x in (row.get("red_flags") or [])[:5]],
-                    "engine": f"gemini:{model}",
-                }
-                scored_count += 1
-        except Exception as exc:
-            print(f"      [Gemini fallback] Paczka {i//batch_size + 1}: {exc}", file=sys.stderr)
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
+        txt = "".join(str(p.get("text", "")) for p in parts if not p.get("thought"))
+        parsed = extract_json_array(txt)
+        if parsed is None:
+            raise ValueError(f"Nieprawidłowy JSON z modelu {active_model}: {txt[:160]}")
+        return parsed
 
-    return scored_count, f"gemini:{model}"
+    scored_count = 0
+    batch_size = 25
+    model_idx = 0
+    active_model = model_candidates[model_idx]
+    used_model_success = ""
+    use_schema = True
+    print(f"      [Gemini] Używam modelu: {active_model} (paczek: {(len(candidates_stocks) + batch_size - 1)//batch_size})")
+
+    for i in range(0, len(candidates_stocks), batch_size):
+        chunk = candidates_stocks[i : i + batch_size]
+        batch_no = i // batch_size + 1
+        parsed_rows: Optional[List[Dict[str, Any]]] = None
+
+        while model_idx < len(model_candidates):
+            active_model = model_candidates[model_idx]
+            try:
+                parsed_rows = call_batch(active_model, chunk, use_schema=use_schema)
+                used_model_success = active_model
+                break
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", errors="replace")[:260].replace("\n", " ")
+                except Exception:
+                    pass
+                print(f"      [Gemini] Paczka {batch_no} ({active_model}) HTTP {exc.code}: {detail}", file=sys.stderr)
+                if exc.code == 404:
+                    model_idx += 1
+                    if model_idx < len(model_candidates):
+                        print(f"      [Gemini] Przełączam na zapasowy model: {model_candidates[model_idx]}")
+                    continue
+                if exc.code == 400 and use_schema:
+                    print("      [Gemini] Ponawiam paczkę bez responseSchema (czysty JSON)...")
+                    use_schema = False
+                    continue
+                if exc.code == 429:
+                    time.sleep(5)
+                    try:
+                        parsed_rows = call_batch(active_model, chunk, use_schema=use_schema)
+                        used_model_success = active_model
+                    except Exception as exc2:
+                        print(f"      [Gemini] Ponowienie po 429 nie powiodło się: {exc2}", file=sys.stderr)
+                    break
+                break
+            except Exception as exc:
+                print(f"      [Gemini fallback] Paczka {batch_no} ({active_model}): {exc}", file=sys.stderr)
+                break
+
+        if not parsed_rows:
+            if model_idx >= len(model_candidates):
+                break
+            continue
+
+        for row in parsed_rows:
+            t = str(row.get("ticker", "")).upper()
+            if t not in stocks_out:
+                continue
+            sc_val = float(row.get("news_score_30", 15.0))
+            sc_val = round(max(0.0, min(30.0, sc_val)), 1)
+            stocks_out[t]["llm_news"] = {
+                "news_score_30": sc_val,
+                "summary_pl": str(row.get("summary_pl", ""))[:160],
+                "red_flags": [str(x)[:60] for x in (row.get("red_flags") or [])[:5]],
+                "engine": f"gemini:{active_model}",
+            }
+            scored_count += 1
+
+    if scored_count > 0 and used_model_success:
+        return scored_count, f"gemini:{used_model_success}"
+    return 0, "regex"
+
 
 # =============================================================================
 # 4. GŁÓWNY PRZEBIEG I ZAPIS ATOMOWY
@@ -885,7 +1070,7 @@ def main() -> int:
 
     # Analiza LLM (Gemini API) w trybie FULL — z automatycznym fallbackiem na regex
     gemini_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    gemini_model = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+    gemini_model = (os.environ.get("GEMINI_MODEL") or "auto").strip()
     llm_used = int(prev_snapshot.get("llm_scored_count") or 0) if fast_mode else 0
     llm_engine = str(prev_snapshot.get("llm_engine") or "regex") if fast_mode else "regex"
     if not fast_mode and gemini_key:
