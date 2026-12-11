@@ -418,17 +418,24 @@ def merge_intraday_quote(
         last_d = bars[-1]["d"]
         # Użyj intraday Stooq, jeśli data jest >= ostatniej świecy historycznej
         if sq_date >= last_d:
+            prev = bars[-1]
+            c_val = stooq_q["c"]
+            o_val = stooq_q.get("o")
+            if o_val is None:
+                o_val = prev["o"] if sq_date == last_d else c_val
+            h_val = stooq_q.get("h") or c_val
+            l_val = stooq_q.get("l") or c_val
+            v_val = int(stooq_q.get("v") or 0)
             stooq_bar = {
                 "d": sq_date,
-                "o": stooq_q["o"],
-                "h": max(stooq_q["h"], stooq_q["o"], stooq_q["c"]),
-                "l": min(stooq_q["l"], stooq_q["o"], stooq_q["c"]),
-                "c": stooq_q["c"],
-                "v": stooq_q["v"],
+                "o": round(float(o_val), 4),
+                "h": round(float(max(h_val, o_val, c_val)), 4),
+                "l": round(float(min(l_val, o_val, c_val)), 4),
+                "c": round(float(c_val), 4),
+                "v": v_val,
             }
             if sq_date == last_d:
-                # Zachowaj większy wolumen i szerszy zakres H/L jeśli Yahoo miał pełniejszy
-                prev = bars[-1]
+                # Zachowaj większy wolumen i szerszy zakres H/L jeśli poprzedni odczyt miał pełniejszy
                 stooq_bar["h"] = round(max(stooq_bar["h"], prev["h"]), 4)
                 stooq_bar["l"] = round(min(stooq_bar["l"], prev["l"]), 4)
                 stooq_bar["v"] = max(stooq_bar["v"], prev["v"])
@@ -477,7 +484,11 @@ def fetch_wig_benchmark() -> Dict[str, Any]:
 
 
 def fetch_yahoo_fast_quote(symbol: str) -> Optional[Dict[str, Any]]:
-    """Szybki odczyt tylko 5 dni + meta.regularMarketPrice (tryb --fast)."""
+    """
+    Szybki odczyt tylko 5 dni + meta.regularMarketPrice (tryb --fast).
+    Pobiera prawdziwy kurs otwarcia (open) z bieżącej świecy w `indicators.quote[0]`,
+    gdy `meta.regularMarketOpen` nie jest zwracane przez Yahoo Finance.
+    """
     url = (
         f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}"
         "?range=5d&interval=1d&includePrePost=false"
@@ -490,7 +501,8 @@ def fetch_yahoo_fast_quote(symbol: str) -> Optional[Dict[str, Any]]:
         results = payload.get("chart", {}).get("result")
         if not results:
             return None
-        meta = results[0].get("meta") or {}
+        r0 = results[0]
+        meta = r0.get("meta") or {}
         reg_price = safe_float(meta.get("regularMarketPrice"))
         reg_time = meta.get("regularMarketTime")
         if reg_price is None:
@@ -500,14 +512,43 @@ def fetch_yahoo_fast_quote(symbol: str) -> Optional[Dict[str, Any]]:
             if reg_time
             else dt.datetime.now(WARSAW_TZ)
         )
+        rt_day = rt_dt.strftime("%Y-%m-%d")
+
+        # Wyciągnij prawdziwe O/H/L/V dla dnia `rt_day` ze świec dziennych Yahoo
+        bar_o = bar_h = bar_l = None
+        bar_v = 0
+        timestamps = r0.get("timestamp") or []
+        quotes = (r0.get("indicators", {}).get("quote") or [{}])[0]
+        opens = quotes.get("open") or []
+        highs = quotes.get("high") or []
+        lows = quotes.get("low") or []
+        vols = quotes.get("volume") or []
+        for i in range(len(timestamps) - 1, -1, -1):
+            ts_day = dt.datetime.fromtimestamp(int(timestamps[i]), tz=dt.timezone.utc).astimezone(WARSAW_TZ).strftime("%Y-%m-%d")
+            if ts_day == rt_day:
+                bar_o = safe_float(opens[i] if i < len(opens) else None)
+                bar_h = safe_float(highs[i] if i < len(highs) else None)
+                bar_l = safe_float(lows[i] if i < len(lows) else None)
+                bar_v = int((vols[i] if i < len(vols) else 0) or 0)
+                break
+
+        real_open = safe_float(meta.get("regularMarketOpen")) or bar_o
+        real_high = max(
+            x for x in [safe_float(meta.get("regularMarketDayHigh")), bar_h, real_open, reg_price] if x is not None
+        )
+        real_low = min(
+            x for x in [safe_float(meta.get("regularMarketDayLow")), bar_l, real_open, reg_price] if x is not None
+        )
+        real_vol = max(int(meta.get("regularMarketVolume") or 0), bar_v)
+
         return {
-            "date": rt_dt.strftime("%Y-%m-%d"),
+            "date": rt_day,
             "time": rt_dt.strftime("%H:%M"),
-            "o": round(safe_float(meta.get("regularMarketOpen")) or reg_price, 4),
-            "h": round(safe_float(meta.get("regularMarketDayHigh")) or reg_price, 4),
-            "l": round(safe_float(meta.get("regularMarketDayLow")) or reg_price, 4),
+            "o": round(real_open, 4) if real_open is not None else None,
+            "h": round(real_high, 4),
+            "l": round(real_low, 4),
             "c": round(reg_price, 4),
-            "v": int(meta.get("regularMarketVolume") or 0),
+            "v": real_vol,
         }
     except Exception:
         return None
@@ -824,12 +865,20 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
         return 0, "regex"
 
     system_prompt = (
-        "Jesteś analitykiem GPW. Oceń wyłącznie na podstawie podanych nagłówków ESPI/wiadomości "
-        "(uwzględniając duplikaty — nie podbijaj oceny za ten sam news z 3 portali!). "
-        "Zwróć wyłącznie tablicę JSON obiektów o polach: ticker (string), "
-        "news_score_30 (liczba 0..30, gdzie 15=neutralnie, >20=silny pozytywny katalizator, <10=negatywnie), "
-        "summary_pl (max 12 słów po polsku), "
-        "red_flags (lista krótkich flag np. ['Emisja akcji', 'Strata netto', 'Wezwanie/delisting'] lub [])."
+        "Jesteś starszym analitykiem GPW. Oceń wyłącznie fundamentalny i korporacyjny sentyment "
+        "na podstawie podanych nagłówków ESPI/wiadomości (deduplikuj ten sam temat z kilku portali — "
+        "nie podbijaj oceny za powtórki!). "
+        "KLUCZOWE ZASADY: "
+        "1) Zbiorcze przeglądy sesji i rutynowe komentarze cenowe (np. 'Czerwień na GPW, tracą KGHM, PGE, Allegro, Modivo') "
+        "bez konkretnego zdarzenia fundamentalnego spółki traktuj NEUTRALNIE (news_score_30 w okolicach 14-16) "
+        "i NIGDY nie wpisuj dla nich flag typu 'Spadek kursu' czy 'Wyprzedaż na rynku'. "
+        "2) Pole red_flags rezerwuj WYŁĄCZNIE dla twardych ryzyk korporacyjnych/fundamentalnych: "
+        "emisja akcji/rozwodnienie, ABB/podaż pakietu, wezwanie/delisting, strata netto lub wyniki wyraźnie poniżej konsensusu, "
+        "kara KNF/UOKiK, zerwanie kontraktu, odpisy/restrukturyzacja długu, obniżka rekomendacji, opóźnienie kluczowej premiery, "
+        "sprzedaż akcji przez insiderów. Jeśli takich zdarzeń brak — zwróć pustą listę []. "
+        "Zwróć wyłącznie tablicę JSON obiektów: ticker (string), "
+        "news_score_30 (liczba 0..30: 15=neutralnie/brak katalizatorów, 20-30=silny pozytywny katalizator korporacyjny, "
+        "0-11=twardy negatywny komunikat fundamentalny), summary_pl (max 12 słów po polsku), red_flags (lista stringów)."
     )
 
     response_schema = {
@@ -962,7 +1011,11 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
             stocks_out[t]["llm_news"] = {
                 "news_score_30": sc_val,
                 "summary_pl": str(row.get("summary_pl", ""))[:160],
-                "red_flags": [str(x)[:60] for x in (row.get("red_flags") or [])[:5]],
+                "red_flags": [
+                    str(x)[:60]
+                    for x in (row.get("red_flags") or [])[:5]
+                    if not re.search(r"^(spadek|spadki|wahania|presja|wyprzeda[zż]|czerwie[nń]|korekta)\s*(kursu|cen|akcji|na\s+gpw|rynk)?$", str(x).strip(), re.I)
+                ],
                 "engine": f"gemini:{active_used}",
             }
             scored_count += 1
