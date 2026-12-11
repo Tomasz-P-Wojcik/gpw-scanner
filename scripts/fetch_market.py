@@ -456,20 +456,58 @@ def fetch_bars_with_fallback(
 
 
 def fetch_wig_benchmark() -> Dict[str, Any]:
-    for sym in ("^WIG", "WIG.WA", "WIG20.WA"):
+    for sym in ("WIG20.WA", "^WIG", "WIG.WA", "ETFBW20TR.WA"):
         bars, _ = fetch_yahoo_with_meta(sym)
         if bars and len(bars) >= 21:
             last_c = bars[-1]["c"]
             prev20 = bars[-21]["c"]
             ret20 = round((last_c / prev20 - 1.0) * 100.0, 2) if prev20 > 0 else 0.0
             return {"symbol": sym, "price": round(last_c, 2), "ret20d": ret20}
-    bars = fetch_stooq_bars("wig")
-    if bars and len(bars) >= 21:
-        last_c = bars[-1]["c"]
-        prev20 = bars[-21]["c"]
-        ret20 = round((last_c / prev20 - 1.0) * 100.0, 2) if prev20 > 0 else 0.0
-        return {"symbol": "WIG", "price": round(last_c, 2), "ret20d": ret20}
-    return {"symbol": "WIG", "price": None, "ret20d": 0.0}
+    for s_sym in ("wig20", "wig"):
+        bars = fetch_stooq_bars(s_sym)
+        if bars and len(bars) >= 21:
+            last_c = bars[-1]["c"]
+            prev20 = bars[-21]["c"]
+            ret20 = round((last_c / prev20 - 1.0) * 100.0, 2) if prev20 > 0 else 0.0
+            return {"symbol": s_sym.upper(), "price": round(last_c, 2), "ret20d": ret20}
+    return {"symbol": "WIG", "price": None, "ret20d": None}
+
+
+def fetch_yahoo_fast_quote(symbol: str) -> Optional[Dict[str, Any]]:
+    """Szybki odczyt tylko 5 dni + meta.regularMarketPrice (tryb --fast)."""
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}"
+        "?range=5d&interval=1d&includePrePost=false"
+    )
+    txt = http_get_text(url, timeout=10, retries=1)
+    if not txt:
+        return None
+    try:
+        payload = json.loads(txt)
+        results = payload.get("chart", {}).get("result")
+        if not results:
+            return None
+        meta = results[0].get("meta") or {}
+        reg_price = safe_float(meta.get("regularMarketPrice"))
+        reg_time = meta.get("regularMarketTime")
+        if reg_price is None:
+            return None
+        rt_dt = (
+            dt.datetime.fromtimestamp(int(reg_time), tz=dt.timezone.utc).astimezone(WARSAW_TZ)
+            if reg_time
+            else dt.datetime.now(WARSAW_TZ)
+        )
+        return {
+            "date": rt_dt.strftime("%Y-%m-%d"),
+            "time": rt_dt.strftime("%H:%M"),
+            "o": round(safe_float(meta.get("regularMarketOpen")) or reg_price, 4),
+            "h": round(safe_float(meta.get("regularMarketDayHigh")) or reg_price, 4),
+            "l": round(safe_float(meta.get("regularMarketDayLow")) or reg_price, 4),
+            "c": round(reg_price, 4),
+            "v": int(meta.get("regularMarketVolume") or 0),
+        }
+    except Exception:
+        return None
 
 
 # =============================================================================
@@ -572,8 +610,13 @@ def load_previous_snapshot(path: Path) -> Dict[str, Any]:
 
 def main() -> int:
     started = time.time()
+    fast_mode = "--fast" in sys.argv or os.environ.get("FETCH_MODE", "").lower() == "fast"
     prev_snapshot = load_previous_snapshot(OUT_PATH)
     prev_stocks: Dict[str, Any] = prev_snapshot.get("stocks") or {}
+
+    if fast_mode and len(prev_stocks) < 20:
+        print("Tryb --fast wymaga istniejącego data/market_data.json — przełączam na pełne pobranie.")
+        fast_mode = False
 
     universe: List[Tuple[str, str, str, List[str]]] = []
     for t, (nm, al) in WIG20.items():
@@ -581,22 +624,67 @@ def main() -> int:
     for t, (nm, al) in SWIG80.items():
         universe.append((t, nm, "sWIG80", al))
 
-    print("[1/4] Pobieram benchmark WIG oraz kanały RSS ESPI/Bankier...")
-    benchmark = fetch_wig_benchmark()
-    global_news = fetch_global_espi_feeds(NEWS_DAYS)
-    print(f"      Benchmark: {benchmark} | Wpisów RSS: {len(global_news)}")
+    mode_label = "FAST (tylko aktualne kursy)" if fast_mode else "FULL (świece 1R + kursy + ESPI)"
+    print(f"[1/4] Tryb: {mode_label}")
+    benchmark = prev_snapshot.get("benchmark") if (fast_mode and prev_snapshot.get("benchmark")) else fetch_wig_benchmark()
+    global_news = [] if fast_mode else fetch_global_espi_feeds(NEWS_DAYS)
+    if not fast_mode:
+        print(f"      Benchmark: {benchmark} | Wpisów RSS: {len(global_news)}")
 
     print("[2/4] Pobieram paczkowo bieżące kursy intraday ze Stooq...")
     stooq_live = fetch_stooq_live_batch([(t, al) for t, _, _, al in universe])
     print(f"      Kursy intraday Stooq: {len(stooq_live)}/{len(universe)} spółek")
 
-    print(f"[3/4] Pobieram roczne świece OHLCV i nagłówki newsów dla {len(universe)} spółek...")
+    print(f"[3/4] Aktualizuję notowania dla {len(universe)} spółek...")
     stocks_out: Dict[str, Any] = {}
     ok_live = 0
     reused_prev = 0
 
     def process_one(item: Tuple[str, str, str, List[str]]) -> Tuple[str, Optional[Dict[str, Any]], str]:
         ticker, name, index_name, aliases = item
+
+        # Tryb FAST: bierzemy istniejącą historię 1R + newsy i podmieniamy bieżącą świecę z Yahoo meta / Stooq
+        if fast_mode and ticker in prev_stocks and len(prev_stocks[ticker].get("bars") or []) >= 30:
+            rec = json.loads(json.dumps(prev_stocks[ticker]))
+            bars = rec["bars"]
+            q_live = None
+            q_src = ""
+            # Najpierw sprawdź Yahoo meta (często najświeższe dla GPW -15m)
+            for cand in [ticker] + aliases:
+                yq = fetch_yahoo_fast_quote(f"{cand}.WA")
+                if yq:
+                    q_live = yq
+                    q_src = f"yahoo-fast:{cand}.WA"
+                    break
+            # Porównaj ze Stooq live i wybierz nowszy znacznik czasu
+            sq = stooq_live.get(ticker)
+            if sq and sq.get("c"):
+                sq_stamp = f"{sq['date']} {sq.get('time', '')[:5]}".strip()
+                yq_stamp = f"{q_live['date']} {q_live.get('time', '')[:5]}".strip() if q_live else ""
+                if not q_live or sq_stamp > yq_stamp:
+                    q_live = sq
+                    q_src = "stooq-live-fast"
+
+            if q_live:
+                bars, qtime, _ = merge_intraday_quote(bars, q_live, {})
+                last_bar = bars[-1]
+                prev_bar = bars[-2] if len(bars) >= 2 else last_bar
+                price = round(float(last_bar["c"]), 4)
+                open_price = round(float(last_bar["o"]), 4)
+                prev_close = round(float(prev_bar["c"]), 4)
+                rec["price"] = price
+                rec["open_price"] = open_price
+                rec["prev_close"] = prev_close
+                rec["day_chg_pct"] = round((price / prev_close - 1.0) * 100.0, 2) if prev_close > 0 else 0.0
+                rec["last_date"] = last_bar["d"]
+                rec["quote_time"] = qtime
+                rec["source"] = q_src
+                rec["bars"] = bars
+                rec.pop("stale", None)
+                return ticker, rec, "live"
+            return ticker, rec, "reused"
+
+        # Tryb FULL: pełne świece 1R + kursy + ESPI/Google News
         bars, src, qtime, ymeta = fetch_bars_with_fallback(ticker, aliases, stooq_live)
         if not bars:
             return ticker, None, "failed"
@@ -627,18 +715,38 @@ def main() -> int:
         }
         return ticker, record, "live"
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+    workers = 14 if fast_mode else MAX_WORKERS
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         for ticker, rec, status in ex.map(process_one, universe):
-            if rec is not None:
+            if rec is not None and status == "live":
                 stocks_out[ticker] = rec
                 ok_live += 1
+            elif rec is not None:
+                stocks_out[ticker] = rec
+                reused_prev += 1
             elif ticker in prev_stocks:
                 prev_copy = dict(prev_stocks[ticker])
                 prev_copy["stale"] = True
                 stocks_out[ticker] = prev_copy
                 reused_prev += 1
 
-    print(f"[4/4] Zakończono w {time.time() - started:.1f}s | LIVE: {ok_live}/{len(universe)} | Zachowano z poprz.: {reused_prev}")
+    # Fallback dla benchmarku WIG (20d): jeśli Yahoo/Stooq nie podały indeksu, wylicz medianę 20d z WIG20
+    if not benchmark or benchmark.get("ret20d") is None:
+        wig20_rets = []
+        for t in WIG20:
+            st = stocks_out.get(t)
+            if st and len(st.get("bars") or []) >= 21:
+                b = st["bars"]
+                if b[-21]["c"] > 0:
+                    wig20_rets.append((b[-1]["c"] / b[-21]["c"] - 1.0) * 100.0)
+        if wig20_rets:
+            wig20_rets.sort()
+            med = wig20_rets[len(wig20_rets) // 2]
+            benchmark = {"symbol": "WIG20-mediana", "price": None, "ret20d": round(med, 2)}
+        else:
+            benchmark = {"symbol": "WIG", "price": None, "ret20d": 0.0}
+
+    print(f"[4/4] Zakończono w {time.time() - started:.1f}s | LIVE: {ok_live}/{len(universe)} | Zachowano: {reused_prev} | Bench 20d: {benchmark}")
 
     if ok_live < 10 and prev_stocks:
         print("BŁĄD: Pobrano zbyt mało aktualnych spółek (<10) — zachowuję poprzedni plik.", file=sys.stderr)
@@ -648,7 +756,8 @@ def main() -> int:
     payload = {
         "updated_at": now_warsaw,
         "generated_at": now_warsaw,
-        "source": "GitHub Actions (Stooq Live Intraday + Yahoo Finance Meta + ESPI RSS)",
+        "mode": "fast" if fast_mode else "full",
+        "source": "GitHub Actions (Yahoo Meta + Stooq Live Intraday" + (")" if fast_mode else " + ESPI RSS)"),
         "benchmark": benchmark,
         "benchmark_ret20": benchmark.get("ret20d", 0.0),
         "count": len(stocks_out),
