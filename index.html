@@ -732,6 +732,11 @@
         </div>
       </div>
 
+      <label class="toggle-row" title="Ukrywa z TOP 10 i tabeli spółki, których 1 akcja kosztuje więcej niż budżet na pozycję (np. LPP przy 3200 zł)">
+        <span>Ukryj spółki droższe niż budżet (0 szt.)</span>
+        <input id="chkHideZeroQty" type="checkbox" checked>
+      </label>
+
       <div class="side-title" style="margin-top:4px;">
         <span>Źródła danych (kaskada)</span>
       </div>
@@ -2000,6 +2005,7 @@
       newsDays: Math.max(1, parseInt($('inpNewsDays').value, 10) || 30),
       weightTa: Math.max(10, parseFloat($('inpWeightTa').value) || 70),
       weightNews: Math.max(10, parseFloat($('inpWeightNews').value) || 30),
+      hideZeroQty: $('chkHideZeroQty').checked,
       useGhJson: $('chkGhJson').checked,
       useProxy: $('chkProxy').checked,
     };
@@ -2061,7 +2067,7 @@
     const benchRet20 = Number(snapshot?.benchmark_ret20 ?? snapshot?.benchmark?.ret20d ?? 0);
     const stocksMap = snapshot?.stocks || {};
 
-    let cntGh = 0, cntProxy = 0, cntDemo = 0;
+    let cntGh = 0, cntProxy = 0, cntDemo = 0, cntZeroBudget = 0;
     const analyzed = [];
 
     for (let i = 0; i < universe.length; i++) {
@@ -2106,7 +2112,13 @@
       }
 
       const res = analyzeStock(rec, cfg, benchRet20);
-      if (res) analyzed.push(res);
+      if (res) {
+        if (cfg.hideZeroQty && res.qty <= 0) {
+          cntZeroBudget++;
+        } else {
+          analyzed.push(res);
+        }
+      }
     }
 
     // Sortowanie: bez czerwonych flag wezwanie/delisting na górze, potem łączna ocena
@@ -2155,7 +2167,8 @@
     const proxyNote = (cfg.useProxy && cntProxy === 0 && cntGh > 0)
       ? ' · Proxy CORS zablokowane przez Yahoo/Stooq — użyj „Wymuś Live (GH ~15s)” lub Actions ↗'
       : '';
-    setProgress(100, `Zakończono: ${analyzed.length}/${universe.length} spółek${proxyNote}`);
+    const budgetNote = cntZeroBudget > 0 ? ` · ukryto ${cntZeroBudget} (0 szt. — cena > budżet)` : '';
+    setProgress(100, `Zakończono: ${analyzed.length}/${universe.length} spółek${budgetNote}${proxyNote}`);
     state.scanning = false;
     $('btnScan').disabled = false;
     $('btnCancel').disabled = true;
@@ -2262,12 +2275,13 @@
     $('inpNewsDays').value = 30;
     $('inpWeightTa').value = 70;
     $('inpWeightNews').value = 30;
+    $('chkHideZeroQty').checked = true;
     $('chkGhJson').checked = true;
     $('chkProxy').checked = true;
     runScan(state.rawSnapshot);
   });
 
-  ['inpBudget', 'inpComm', 'inpMinTurn', 'inpNewsDays', 'inpWeightTa', 'inpWeightNews'].forEach((id) => {
+  ['inpBudget', 'inpComm', 'inpMinTurn', 'inpNewsDays', 'inpWeightTa', 'inpWeightNews', 'chkHideZeroQty'].forEach((id) => {
     $(id).addEventListener('change', () => runScan(state.rawSnapshot));
   });
 
