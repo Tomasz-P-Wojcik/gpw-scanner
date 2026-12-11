@@ -38,7 +38,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "Brak nowych zmian w data/market_data.json — pomijam commit."
           else
-            git commit -m "chore(data): aktualizacja notowań GPW [skip ci]"
+            git commit -m "chore(data): aktualizacja notowań GPW"
             git pull --rebase origin main
             git push
           fi
