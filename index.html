@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPW TOP 10 Scanner Live — AT 1R + ESPI/News</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            term: {
+              bg: '#0b1220',
+              card: '#111a2e',
+              panel: '#0e1729',
+              border: '#1f2e4a',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      background:
+        radial-gradient(circle at 12% 0%, rgba(34, 211, 238, 0.11), transparent 36%),
+        radial-gradient(circle at 88% 4%, rgba(16, 185, 129, 0.08), transparent 34%),
+        #0b1220;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+    .scroll-thin::-webkit-scrollbar-track { background: #0b1220; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #243656; border-radius: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb:hover { background: #364f7a; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="min-h-screen overflow-x-hidden antialiased">
+  <!-- Sticky Header -->
+  <header class="sticky top-0 z-30 border-b border-term-border bg-[#0b1220]/95 backdrop-blur">
+    <div class="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div class="flex items-center gap-3">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15 font-mono text-xs font-extrabold text-cyan-300 shadow-inner">
+          GPW
+        </div>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base font-extrabold tracking-tight text-white sm:text-lg">GPW TOP 10 Scanner Live</h1>
+            <span class="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+              AT 1R + ESPI/NEWS
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">
+            GitHub Pages JSON · Local Bridge · Proxy (Stooq/Yahoo) · Cache/DEMO · Aktualizacja:
+            <span id="lastRefreshLabel" class="font-mono text-cyan-200">—</span>
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnRefreshScan" type="button" class="cursor-pointer rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:bg-cyan-300 sm:text-sm">
+          Odśwież i skanuj rynek
+        </button>
+        <button id="btnCancelScan" type="button" disabled class="cursor-pointer rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm">
+          Anuluj
+        </button>
+        <button id="btnOpenGhModal" type="button" class="cursor-pointer rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25 sm:text-sm">
+          Konfiguracja GitHub Pages
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-[1480px] space-y-5 px-4 py-5 sm:px-6">
+    <!-- Toast notification -->
+    <div id="toast" class="pointer-events-none fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl border border-cyan-400/40 bg-[#111a2e]/95 px-4 py-3 text-xs font-medium text-slate-100 shadow-2xl"></div>
+
+    <!-- Status Bar, Progress & Diagnostics -->
+    <section class="rounded-2xl border border-term-border bg-term-card p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <span id="statusBadge" class="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 font-mono font-semibold text-cyan-200">
+            <span id="statusDot" class="h-2 w-2 rounded-full bg-emerald-400"></span>
+            <span id="statusText">Gotowy</span>
+          </span>
+          <span id="benchLabel" class="font-mono text-slate-300">Benchmark WIG (20d): —</span>
+          <span id="countsLabel" class="font-mono text-slate-400">GH-JSON: 0 · LIVE: 0 · CACHE: 0 · DEMO: 0</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label for="autoRefreshSelect" class="text-slate-400">Auto:</label>
+          <select id="autoRefreshSelect" class="rounded-lg border border-term-border bg-term-bg px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-cyan-400 focus:outline-none">
+            <option value="0" selected>Wyłączone</option>
+            <option value="300">Co 5 min</option>
+            <option value="900">Co 15 min</option>
+          </select>
+          <button id="btnExportCsv" type="button" class="cursor-pointer rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/25">CSV (;)</button>
+          <button id="btnExportHtml" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-3 py-1.5 font-medium text-slate-200 hover:border-cyan-400/50">Raport HTML</button>
+          <button id="btnExportJson" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-3 py-1.5 font-medium text-slate-200 hover:border-cyan-400/50">Eksport JSON</button>
+          <label class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-3 py-1.5 font-medium text-slate-200 hover:border-cyan-400/50">
+            Import JSON
+            <input id="inputImportJson" type="file" accept=".json" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <div class="h-2.5 w-full overflow-hidden rounded-full border border-term-border bg-term-bg">
+          <div id="progressBar" class="h-full w-0 rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-150"></div>
+        </div>
+        <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+          <span id="progressDetail">Inicjalizacja skanera…</span>
+          <div class="flex items-center gap-3">
+            <button id="btnToggleLog" type="button" class="cursor-pointer text-cyan-400 hover:text-cyan-300">Pokaż diagnostykę pobierania</button>
+            <span id="progressPct">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Collapsible Diagnostics -->
+      <div id="logContainer" class="hidden rounded-xl border border-term-border bg-term-bg p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+          <span>Diagnostyka pobierania (dlaczego Direct Fetch bywa blokowany przez CORS i jak działa GH-JSON)</span>
+          <button id="btnClearLog" type="button" class="cursor-pointer text-slate-400 hover:text-white">Wyczyść log</button>
+        </div>
+        <div id="channelSummary" class="grid grid-cols-1 gap-2 sm:grid-cols-4 text-[11px] font-mono">
+          <div class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5">1. GH-JSON: <span id="diagGh" class="text-slate-300">—</span></div>
+          <div class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5">2. Local Bridge: <span id="diagBridge" class="text-slate-300">—</span></div>
+          <div class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5">3. CORS Proxy: <span id="diagProxy" class="text-slate-300">—</span></div>
+          <div class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5">4. Cache/DEMO: <span id="diagFallback" class="text-slate-300">—</span></div>
+        </div>
+        <div id="liveLog" class="scroll-thin h-36 overflow-y-auto font-mono text-[11px] leading-relaxed text-slate-300 space-y-0.5"></div>
+      </div>
+    </section>
+
+    <!-- Main Layout -->
+    <div class="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
+      <!-- Left Controls -->
+      <aside class="space-y-4 xl:col-span-3">
+        <div class="rounded-2xl border border-term-border bg-term-card p-4 space-y-4">
+          <div class="flex items-center justify-between border-b border-term-border pb-2.5">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-cyan-300">Parametry skanera</h2>
+            <button id="btnResetParams" type="button" class="cursor-pointer text-[11px] text-slate-400 hover:text-cyan-300">Reset</button>
+          </div>
+
+          <div>
+            <span class="block text-xs font-medium text-slate-300 mb-1.5">Indeks GPW</span>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button type="button" data-idx="WIG20" class="idx-chip cursor-pointer rounded-lg border border-cyan-400 bg-cyan-500/20 py-2 font-mono text-xs font-bold text-white">WIG20</button>
+              <button type="button" data-idx="sWIG80" class="idx-chip cursor-pointer rounded-lg border border-term-border bg-term-bg py-2 font-mono text-xs font-semibold text-slate-300">sWIG80</button>
+              <button type="button" data-idx="ALL" class="idx-chip cursor-pointer rounded-lg border border-term-border bg-term-bg py-2 font-mono text-xs font-semibold text-slate-300">ALL</button>
+              <button type="button" data-idx="CUSTOM" class="idx-chip cursor-pointer rounded-lg border border-term-border bg-term-bg py-2 font-mono text-xs font-semibold text-slate-300">Custom</button>
+            </div>
+            <input id="customTickersInput" type="text" placeholder="np. PZU,PKN,DNP,DIG,MDN" class="mt-2 w-full rounded-xl border border-term-border bg-term-bg px-3 py-2 font-mono text-xs text-white placeholder:text-slate-600 focus:border-cyan-400 focus:outline-none" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="budgetInput" class="block text-xs text-slate-300 mb-1">Budżet (PLN)</label>
+              <input id="budgetInput" type="number" step="0.01" min="100" value="3200" class="w-full rounded-xl border border-term-border bg-term-bg px-2.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+            <div>
+              <label for="commInput" class="block text-xs text-slate-300 mb-1">Prowizja (ułamek)</label>
+              <input id="commInput" type="number" step="0.0001" min="0" max="0.05" value="0.0019" class="w-full rounded-xl border border-term-border bg-term-bg px-2.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="minTurnoverInput" class="block text-xs text-slate-300 mb-1">Min. obrót 20d</label>
+              <input id="minTurnoverInput" type="number" step="10000" min="0" value="1000000" class="w-full rounded-xl border border-term-border bg-term-bg px-2.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+            <div>
+              <label for="newsDaysInput" class="block text-xs text-slate-300 mb-1">Okno newsów (d)</label>
+              <input id="newsDaysInput" type="number" min="1" max="180" value="30" class="w-full rounded-xl border border-term-border bg-term-bg px-2.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label for="weightTechInput" class="block text-xs text-slate-300 mb-1">Waga AT</label>
+              <input id="weightTechInput" type="number" min="10" max="95" value="70" class="w-full rounded-xl border border-term-border bg-term-bg px-2 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+            <div>
+              <label for="weightNewsInput" class="block text-xs text-slate-300 mb-1">Waga News</label>
+              <input id="weightNewsInput" type="number" min="5" max="90" value="30" class="w-full rounded-xl border border-term-border bg-term-bg px-2 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+            <div>
+              <label for="workersInput" class="block text-xs text-slate-300 mb-1">Wątki</label>
+              <input id="workersInput" type="number" min="1" max="12" value="6" class="w-full rounded-xl border border-term-border bg-term-bg px-2 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Data Cascade Controls -->
+        <div class="rounded-2xl border border-term-border bg-term-card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-term-border pb-2.5">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300">Kaskada danych</h2>
+            <button id="btnClearCache" type="button" class="cursor-pointer text-[11px] text-rose-300 hover:text-rose-200">Wyczyść cache</button>
+          </div>
+
+          <label class="flex items-center justify-between rounded-xl border border-term-border bg-term-bg px-3 py-2 text-xs cursor-pointer">
+            <span class="text-slate-200 font-medium">1. GitHub JSON (./data/market_data.json)</span>
+            <input id="enableGhJson" type="checkbox" checked class="h-4 w-4 rounded border-slate-600 bg-slate-900 text-cyan-400" />
+          </label>
+
+          <div class="rounded-xl border border-term-border bg-term-bg p-2.5 space-y-1.5">
+            <label class="flex items-center justify-between text-xs cursor-pointer">
+              <span class="text-slate-200 font-medium">2. Local Bridge (127.0.0.1:8765)</span>
+              <input id="enableLocalBridge" type="checkbox" checked class="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400" />
+            </label>
+            <input id="localBridgeUrl" type="text" value="http://127.0.0.1:8765" class="w-full rounded-lg border border-term-border bg-term-card px-2 py-1 font-mono text-[11px] text-emerald-200 focus:border-emerald-400 focus:outline-none" />
+          </div>
+
+          <label class="flex items-center justify-between rounded-xl border border-term-border bg-term-bg px-3 py-2 text-xs cursor-pointer">
+            <span class="text-slate-200 font-medium">3. CORS Proxy (Stooq + Yahoo)</span>
+            <input id="enableCorsProxy" type="checkbox" checked class="h-4 w-4 rounded border-slate-600 bg-slate-900 text-cyan-400" />
+          </label>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="cacheTtlInput" class="block text-[11px] text-slate-400 mb-1">Cache TTL (min)</label>
+              <input id="cacheTtlInput" type="number" min="1" max="1440" value="20" class="w-full rounded-xl border border-term-border bg-term-bg px-2 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+            <div>
+              <label for="timeoutMsInput" class="block text-[11px] text-slate-400 mb-1">Timeout (ms)</label>
+              <input id="timeoutMsInput" type="number" step="500" min="1500" max="15000" value="4500" class="w-full rounded-xl border border-term-border bg-term-bg px-2 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            <strong>4. Cache / DEMO:</strong> gdy przeglądarka zablokuje zapytania CORS, skaner użyje ostatniego cache lub realistycznego datasetu GPW (tag <span class="font-mono font-bold">DEMO</span>).
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Column: TOP 10 Cards + Full Ranking Table -->
+      <section class="space-y-5 xl:col-span-9">
+        <div>
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-extrabold uppercase tracking-wider text-white">TOP 10 REKOMENDOWANYCH SPÓŁEK</h2>
+            <span class="text-xs text-slate-400">Wykres: 90 sesji · <span class="text-cyan-400">SMA50</span> · <span class="text-rose-400">SL</span> · <span class="text-emerald-400">TP</span></span>
+          </div>
+          <div id="top10Cards" class="grid grid-cols-1 gap-4 lg:grid-cols-2"></div>
+        </div>
+
+        <div class="rounded-2xl border border-term-border bg-term-card p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-white">Pełny ranking (<span id="tableCount">0</span>)</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="tableSearch" type="text" placeholder="Szukaj tickera lub nazwy…" class="rounded-xl border border-term-border bg-term-bg px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none" />
+              <select id="tableFlagFilter" class="rounded-xl border border-term-border bg-term-bg px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+                <option value="all">Wszystkie</option>
+                <option value="clean">Bez czerwonych flag</option>
+                <option value="flagged">Tylko z flagami</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="scroll-thin overflow-x-auto rounded-xl border border-term-border">
+            <table class="w-full border-collapse text-xs tabular-nums">
+              <thead>
+                <tr class="border-b border-term-border bg-term-bg text-slate-400">
+                  <th data-sort="rank" class="cursor-pointer px-3 py-2.5 text-left hover:text-cyan-300">#</th>
+                  <th data-sort="ticker" class="cursor-pointer px-3 py-2.5 text-left hover:text-cyan-300">Ticker / Spółka</th>
+                  <th data-sort="price" class="cursor-pointer px-3 py-2.5 text-left hover:text-cyan-300">Kurs (PLN) / 1d</th>
+                  <th data-sort="source" class="cursor-pointer px-3 py-2.5 text-center hover:text-cyan-300">Źródło</th>
+                  <th data-sort="totalScore" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">Ocena</th>
+                  <th data-sort="taScore" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">AT</th>
+                  <th data-sort="newsScore" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">News</th>
+                  <th data-sort="ret20d" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">20d %</th>
+                  <th data-sort="rsi14" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">RSI</th>
+                  <th data-sort="rr" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">R:R</th>
+                  <th data-sort="qty" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">Szt.</th>
+                  <th data-sort="expProfit" class="cursor-pointer px-3 py-2.5 text-right hover:text-cyan-300">Zysk net.</th>
+                  <th data-sort="setup" class="cursor-pointer px-3 py-2.5 text-left hover:text-cyan-300">Setup / Flagi</th>
+                </tr>
+              </thead>
+              <tbody id="rankingTbody" class="divide-y divide-term-border/70"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <strong>Zastrzeżenie:</strong> Narzędzie ma charakter wyłącznie informacyjno-edukacyjny i nie stanowi rekomendacji inwestycyjnej ani doradztwa finansowego w rozumieniu przepisów prawa.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Modal: Konfiguracja GitHub Pages + Workflow Dispatch -->
+  <div id="ghModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto scroll-thin rounded-2xl border border-term-border bg-term-card p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-term-border pb-3">
+        <div>
+          <h3 class="text-base font-bold text-white">Konfiguracja GitHub Pages (LIVE bez błędów CORS)</h3>
+          <p class="text-xs text-slate-400">GitHub Actions co 30 min zapisuje aktualne dane do <span class="font-mono text-cyan-300">./data/market_data.json</span>, a ta strona pobiera je z tej samej domeny.</p>
+        </div>
+        <button id="btnCloseGhModal" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-3 py-1 text-xs text-slate-200 hover:border-cyan-400">Zamknij</button>
+      </div>
+
+      <!-- Optional On-Demand Trigger -->
+      <div class="rounded-xl border border-term-border bg-term-bg p-3.5 space-y-3">
+        <div class="text-xs font-semibold text-cyan-300">Opcjonalnie: Ręczne wywołanie GitHub Actions (workflow_dispatch)</div>
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <input id="ghOwnerInput" type="text" placeholder="Właściciel (np. twoj-nick)" class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+          <input id="ghRepoInput" type="text" placeholder="Repozytorium (np. gpw-scanner)" class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+          <input id="ghPatInput" type="password" placeholder="PAT (actions:write, tylko lokalnie)" class="rounded-lg border border-term-border bg-term-card px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none" />
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-400">Dane zapisywane wyłącznie w <span class="font-mono">localStorage</span> Twojej przeglądarki.</span>
+          <div class="flex gap-2">
+            <button id="btnSaveGhCfg" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-card px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400">Zapisz</button>
+            <button id="btnTriggerGhAction" type="button" class="cursor-pointer rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-300">Uruchom aktualizację na GitHub</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Copyable Workflow YAML -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-200">Plik 1: <span class="font-mono text-cyan-300">.github/workflows/update-market.yml</span></span>
+          <button id="btnCopyYaml" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-2.5 py-1 text-[11px] text-cyan-300 hover:border-cyan-400">Kopiuj YAML</button>
+        </div>
+        <pre id="ghYamlPre" class="scroll-thin max-h-44 overflow-auto rounded-xl border border-term-border bg-term-bg p-3 font-mono text-[11px] text-cyan-200"></pre>
+      </div>
+
+      <!-- Copyable Fetcher Script -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-200">Plik 2: <span class="font-mono text-emerald-300">scripts/fetch_market.py</span> (zero zewnętrznych bibliotek)</span>
+          <button id="btnCopyFetcher" type="button" class="cursor-pointer rounded-lg border border-term-border bg-term-bg px-2.5 py-1 text-[11px] text-emerald-300 hover:border-emerald-400">Kopiuj Python</button>
+        </div>
+        <pre id="ghFetcherPre" class="scroll-thin max-h-44 overflow-auto rounded-xl border border-term-border bg-term-bg p-3 font-mono text-[11px] text-emerald-200"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. KATALOG GPW (WIG20: 20 spółek | sWIG80: 80 spółek)
+    // =========================================================================
+    const CATALOG = {
+      WIG20: [
+        ["ALE", "Allegro", 68.10, 92000000],
+        ["ALR", "Alior Bank", 127.40, 24000000],
+        ["BDX", "Budimex", 684.00, 18500000],
+        ["CDR", "CD Projekt", 287.50, 74000000],
+        ["DNP", "Dino Polska", 34.80, 42000000],
+        ["EBP", "Erste Group", 732.00, 31000000],
+        ["KGH", "KGHM", 232.10, 96000000],
+        ["KRU", "Kruk", 309.20, 16500000],
+        ["KTY", "Grupa Kęty", 1210.00, 19000000],
+        ["LPP", "LPP", 31420.00, 48000000],
+        ["MBK", "mBank", 1532.00, 17500000],
+        ["MDV", "Modivo", 117.60, 34000000],
+        ["PCO", "Pepco Group", 53.80, 56000000],
+        ["PEO", "Bank Pekao", 240.20, 52000000],
+        ["PGE", "PGE", 15.78, 28000000],
+        ["PKN", "Orlen", 115.20, 78000000],
+        ["PKO", "PKO BP", 107.10, 128000000],
+        ["PZU", "PZU", 64.80, 54000000],
+        ["TPE", "Tauron", 8.42, 22000000],
+        ["ZAB", "Żabka", 31.72, 21000000],
+      ],
+      sWIG80: [
+        ["11B", "11 bit studios", 100.40, 1150000],
+        ["AGO", "Agora", 11.75, 290000],
+        ["AMB", "Ambra", 17.18, 180000],
+        ["AMC", "Amica", 41.50, 420000],
+        ["ANR", "Answear", 24.25, 680000],
+        ["APT", "Apator", 24.45, 1650000],
+        ["ARH", "Archicom", 52.60, 210000],
+        ["ARL", "Arlen", 22.05, 165000],
+        ["AST", "Astarta", 26.50, 120000],
+        ["ATC", "Arctic Paper", 5.04, 340000],
+        ["1AT", "Atal", 62.50, 1250000],
+        ["ATR", "Atrem", 50.20, 310000],
+        ["ABS", "Asseco BS", 83.20, 220000],
+        ["BCX", "Bioceltix", 62.90, 320000],
+        ["BIO", "Bioton", 3.43, 390000],
+        ["BLO", "Bloober Team", 19.02, 410000],
+        ["BOS", "BOŚ Bank", 10.12, 195000],
+        ["BRS", "Boryszew", 4.74, 280000],
+        ["CIG", "CI Games", 2.68, 2150000],
+        ["CLN", "Celon Pharma", 14.90, 190000],
+        ["CMP", "Comp", 105.00, 980000],
+        ["COG", "Cognor", 4.21, 2100000],
+        ["CRJ", "Creepy Jar", 345.00, 740000],
+        ["CRQ", "Creotech Quantum", 175.95, 1380000],
+        ["CTX", "Captor Therapeutics", 46.95, 480000],
+        ["DAD", "Dadelo", 75.70, 1950000],
+        ["DAT", "DataWalk", 82.50, 560000],
+        ["DCR", "Decora", 70.50, 160000],
+        ["DIG", "Digital Network", 293.20, 4850000],
+        ["ECH", "Echo Investment", 5.29, 310000],
+        ["ELT", "Elektrotim", 57.45, 720000],
+        ["ENT", "Enter Air", 45.95, 1480000],
+        ["EUR", "Eurocash", 4.73, 1820000],
+        ["FRO", "Ferro", 30.00, 240000],
+        ["FTE", "Forte", 10.30, 260000],
+        ["GRX", "GreenX Metals", 2.22, 230000],
+        ["HUG", "Huuuge", 25.45, 190000],
+        ["IMC", "IMC", 20.60, 110000],
+        ["KGN", "Kogeneracja", 105.80, 490000],
+        ["LWB", "Bogdanka", 25.40, 2240000],
+        ["MCI", "MCI Capital", 27.00, 220000],
+        ["MDG", "Medicalgorithmics", 20.25, 510000],
+        ["MDN", "Medinice", 48.50, 1920000],
+        ["MLG", "MLP Group", 89.00, 155000],
+        ["MNC", "Mennica Polska", 38.20, 115000],
+        ["MRC", "Mercator Medical", 55.40, 360000],
+        ["MSZ", "Mostostal Zabrze", 6.18, 540000],
+        ["NWG", "Niewiadów", 13.95, 760000],
+        ["OND", "Onde", 8.00, 185000],
+        ["OPN", "Oponeo.pl", 106.80, 1690000],
+        ["PAS", "Passus", 144.00, 1320000],
+        ["PCR", "PCC Rokita", 60.10, 295000],
+        ["PLW", "PlayWay", 244.00, 480000],
+        ["QRS", "Quercus TFI", 11.90, 330000],
+        ["REX", "Rex", 9.14, 95000],
+        ["ROB", "Robyg", 29.00, 170000],
+        ["RVU", "Ryvu Therapeutics", 17.34, 210000],
+        ["SCW", "Scanway", 255.00, 860000],
+        ["SCP", "SCPFL", 125.60, 490000],
+        ["SEL", "Selena FM", 52.40, 260000],
+        ["SLV", "Selvita", 18.48, 1080000],
+        ["SKA", "Śnieżka", 80.80, 175000],
+        ["SNB", "Syn2Bio", 48.95, 1290000],
+        ["SNK", "Sanok Rubber", 19.75, 130000],
+        ["STX", "Stalexport", 2.02, 890000],
+        ["STP", "Stalprodukt", 223.00, 240000],
+        ["SVE", "Syntaverse", 2.41, 145000],
+        ["SGN", "Sygnity", 85.50, 1640000],
+        ["TAR", "Tarczyński", 102.50, 110000],
+        ["TOR", "Torpol", 59.30, 820000],
+        ["TOA", "Toya", 13.94, 910000],
+        ["UNI", "Unibep", 13.50, 140000],
+        ["UNT", "Unimot", 148.80, 450000],
+        ["VGO", "Vigo Photonics", 491.00, 1180000],
+        ["VOT", "Votum", 39.55, 380000],
+        ["VRG", "VRG", 5.22, 220000],
+        ["WLT", "Wielton", 4.22, 310000],
+        ["WWL", "Wawel", 700.00, 560000],
+        ["ZEP", "ZE PAK", 24.20, 940000],
+        ["ZRE", "Zremb", 8.85, 195000],
+      ],
+    };
+
+    const DEMO_HEADLINES = {
+      PZU: [{ date: "2026-12-10", title: "PZU SA (38/2026): Emisja podporządkowanych obligacji kapitałowych serii B (3 mld zł, marża 1,8%) i odkup serii A" }],
+      PKN: [{ date: "2026-12-09", title: "ORLEN: Stabilna marża rafineryjna i wysoki wzrost sprzedaży detalicznej w Q4" }],
+      DNP: [{ date: "2026-12-08", title: "Dino Polska: Otwarcie nowych marketów, wzrost przychodów i pozytywna rekomendacja Kupuj" }],
+      CDR: [{ date: "2026-12-10", title: "CD Projekt: Zapowiedzi na The Game Awards i wzrost zaangażowania graczy" }],
+      DIG: [{ date: "2026-12-08", title: "Digital Network: Potwierdzony awans do indeksu mWIG40 po sesji 18 grudnia 2026" }],
+      CMP: [{ date: "2026-12-08", title: "Comp SA: Awans do mWIG40 oraz podpisanie istotnej umowy w obszarze cyberbezpieczeństwa" }],
+      MDN: [{ date: "2026-12-11", title: "Medinice: Pozytywne wyniki badań klinicznych i wzrost zainteresowania partnerów" }],
+      SLV: [{ date: "2026-12-07", title: "SELVITA SA (26/2026): Otrzymanie istotnych zleceń przez spółkę zależną Selvita S.A." }],
+      FTE: [{ date: "2026-12-10", title: "Forte: Raport półroczny wykazuje stratę netto -48 mln zł oraz spadek marży" }],
+      CIG: [{ date: "2026-12-11", title: "CI Games: Prezentacja zwiastuna Lords of the Fallen 2 na The Game Awards, start pre-orderów" }],
+      OPN: [{ date: "2026-12-06", title: "Oponeo.pl: Rekordowy wzrost sprzedaży opon zimowych w listopadzie (+18% r/r)" }],
+      APT: [{ date: "2026-12-05", title: "Apator: Podpisanie istotnego kontraktu na dostawę inteligentnych liczników" }],
+      ENT: [{ date: "2026-12-04", title: "Enter Air: Nowa umowa czarterowa na sezon 2027, wzrost przychodów powyżej konsensusu" }],
+    };
+
+    const GH_WORKFLOW_YAML = `name: Update GPW Market Data
+on:
+  schedule:
+    - cron: '*/30 8-16 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python scripts/fetch_market.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/market_data.json
+          git diff --staged --quiet || git commit -m "chore: update GPW market_data.json"
+          git push`;
+
+    const GH_FETCHER_PY = `import json, os, urllib.request, datetime as dt
+
+TICKERS = [
+  "ALE","ALR","BDX","CDR","DNP","EBP","KGH","KRU","KTY","LPP",
+  "MBK","MDV","PCO","PEO","PGE","PKN","PKO","PZU","TPE","ZAB",
+  "DIG","MDN","OPN","APT","ENT","CMP","SLV","LWB","CIG","DAD"
+]
+
+def fetch_yahoo(ticker):
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}.WA?range=1y&interval=1d"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    res = data["chart"]["result"][0]
+    ts = res["timestamp"]
+    q = res["indicators"]["quote"][0]
+    rows = []
+    for i in range(len(ts)):
+        if q["close"][i] is None or q["open"][i] is None:
+            continue
+        rows.append({
+            "date": dt.datetime.utcfromtimestamp(ts[i]).strftime("%Y-%m-%d"),
+            "open": round(float(q["open"][i]), 3),
+            "high": round(float(q["high"][i] or q["close"][i]), 3),
+            "low": round(float(q["low"][i] or q["close"][i]), 3),
+            "close": round(float(q["close"][i]), 3),
+            "volume": int(q["volume"][i] or 0)
+        })
+    return rows
+
+out = {"updated_at": dt.datetime.utcnow().isoformat() + "Z", "stocks": {}}
+for t in TICKERS:
+    try:
+        rows = fetch_yahoo(t)
+        if len(rows) >= 60:
+            out["stocks"][t] = rows
+    except Exception:
+        pass
+
+os.makedirs("data", exist_ok=True)
+with open("data/market_data.json", "w", encoding="utf-8") as f:
+    json.dump(out, f, ensure_ascii=False)`;
+
+    const POS_RULES = [
+      [/istotn\w*\s+(umow|zamówien|zlecen|kontrakt)/i, 4.5, "Istotna umowa/zlecenie"],
+      [/podpisani\w*\s+(umow|kontrakt)|nowa\s+umowa/i, 3.5, "Nowy kontrakt"],
+      [/skup\w*\s+akcji|buyback/i, 4.0, "Buyback"],
+      [/dywidend\w*|zaliczk\w*/i, 3.5, "Dywidenda"],
+      [/rekomendacj\w*\s+.{0,15}kupuj|podwyższ\w*\s+cen/i, 4.5, "Rekomendacja Kupuj"],
+      [/wzrost\w*\s+(przychod|ebitda|zysk|sprzedaż)|rekordow/i, 3.5, "Wzrost wyników"],
+      [/awans\w*\s+do\s+(wig20|mwig40)/i, 4.0, "Awans w indeksie"],
+      [/pozytywn\w*\s+wynik\w*\s+bada|zgoda\s+(fda|ema)/i, 4.0, "Kamień milowy"],
+      [/powyżej\s+konsensus/i, 3.5, "Nad konsensusem"],
+    ];
+
+    const NEG_RULES = [
+      [/wezwani\w*|delisting|wycofani\w*\s+z\s+obrotu/i, -7.0, "Wezwanie / delisting", true],
+      [/strat[aąy]\s+netto|załamani\w*/i, -5.5, "Strata netto", true],
+      [/emisj\w*\s+akcji|rozwodnieni|abb\b/i, -5.0, "Emisja / ABB", true],
+      [/kar[aęy]\s+(knf|uokik|sec)|postępowani\w*\s+(knf|uokik)/i, -5.0, "Kara / KNF", true],
+      [/obniż\w*\s+(rekomendacj|cen)|sprzedaj|redukuj/i, -4.0, "Obniżka TP", false],
+      [/spadek\s+(przychod|ebitda|zysk|marży)/i, -3.5, "Spadek wyników", false],
+    ];
+
+    const CACHE_PREFIX = "gpw_top10_v3_";
+    const CORS_PROXIES = [
+      (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+      (u) => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+      (u) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`,
+    ];
+
+    // =========================================================================
+    // 2. STAN APLIKACJI
+    // =========================================================================
+    const state = {
+      index: "WIG20",
+      results: [],
+      sortKey: "rank",
+      sortAsc: true,
+      autoTurnover: true,
+      scanning: false,
+      userCancelled: false,
+      autoTimer: null,
+      bridgeAlive: false,
+      ghData: null,
+      lastBenchmarkRet20: 0,
+      lastCounts: { gh: 0, live: 0, cache: 0, demo: 0 },
+    };
+
+    function fmtPln(val) {
+      return Number(val).toFixed(2).replace(".", ",") + " zł";
+    }
+
+    function fmtPct(val) {
+      const sign = val >= 0 ? "+" : "";
+      return sign + Number(val).toFixed(2).replace(".", ",") + "%";
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+    }
+
+    function appendLog(level, msg) {
+      const logEl = document.getElementById("liveLog");
+      const now = new Date().toTimeString().slice(0, 8);
+      const cls = level === "ok" ? "text-emerald-300" : level === "warn" ? "text-amber-300" : level === "err" ? "text-rose-300" : "text-slate-400";
+      const line = document.createElement("div");
+      line.className = cls;
+      line.textContent = `[${now}] ${msg}`;
+      logEl.appendChild(line);
+      while (logEl.children.length > 250) logEl.removeChild(logEl.firstChild);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setProgress(done, total, detail) {
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      document.getElementById("progressBar").style.width = `${pct}%`;
+      document.getElementById("progressPct").textContent = `${pct}%`;
+      if (detail) document.getElementById("progressDetail").textContent = detail;
+    }
+
+    function setStatus(text, dotClass) {
+      document.getElementById("statusText").textContent = text;
+      document.getElementById("statusDot").className = `h-2 w-2 rounded-full ${dotClass}`;
+    }
+
+    // =========================================================================
+    // 3. IZOLOWANY FETCH + PARSERY (GH-JSON, YAHOO JSON, STOOQ CSV)
+    // =========================================================================
+    async function safeFetchText(url, timeoutMs) {
+      if (state.userCancelled) return null;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
+        if (!res.ok) return null;
+        return await res.text();
+      } catch (_) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function parseYahooRows(jsonText) {
+      try {
+        const data = JSON.parse(jsonText);
+        const r = data?.chart?.result?.[0];
+        const ts = r?.timestamp;
+        const q = r?.indicators?.quote?.[0];
+        if (!ts || !q?.close) return null;
+        const rows = [];
+        for (let i = 0; i < ts.length; i++) {
+          if (q.close[i] == null || q.open[i] == null) continue;
+          rows.push({
+            date: new Date(ts[i] * 1000).toISOString().slice(0, 10),
+            open: Number(q.open[i]),
+            high: Number(q.high[i] ?? q.close[i]),
+            low: Number(q.low[i] ?? q.close[i]),
+            close: Number(q.close[i]),
+            volume: Number(q.volume?.[i] ?? 0),
+          });
+        }
+        return rows.length >= 60 ? rows : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function parseStooqCsv(csvText) {
+      if (!csvText || csvText.includes("Exceeded") || csvText.length < 200) return null;
+      const lines = csvText.trim().split(/\r?\n/);
+      if (lines.length < 62) return null;
+      const rows = [];
+      for (let i = 1; i < lines.length; i++) {
+        const parts = lines[i].split(",");
+        if (parts.length < 5) continue;
+        const close = Number(parts[4]);
+        const open = Number(parts[1]);
+        if (!Number.isFinite(close) || !Number.isFinite(open)) continue;
+        rows.push({
+          date: parts[0].trim(),
+          open,
+          high: Number(parts[2]) || close,
+          low: Number(parts[3]) || close,
+          close,
+          volume: Number(parts[5]) || 0,
+        });
+      }
+      return rows.length >= 60 ? rows.slice(-260) : null;
+    }
+
+    function readCache(key, ttlMs, allowStale = false) {
+      try {
+        const raw = localStorage.getItem(CACHE_PREFIX + key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.ts || !parsed?.data) return null;
+        if (!allowStale && Date.now() - parsed.ts > ttlMs) return null;
+        return parsed.data;
+      } catch {
+        return null;
+      }
+    }
+
+    function writeCache(key, data) {
+      try {
+        localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
+      } catch {}
+    }
+
+    function seededRng(seed) {
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < seed.length; i++) {
+        h ^= seed.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return () => {
+        h += 0x6D2B79F5;
+        let t = Math.imul(h ^ (h >>> 15), 1 | h);
+        t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function generateDemoOhlcv(ticker, refPrice, refTurnover) {
+      const rng = seededRng("GPW_2026_12_TOP10_" + ticker);
+      const days = 252;
+      const returns = [];
+      const drift = (rng() - 0.46) * 0.0022;
+      for (let i = 0; i < days; i++) returns.push((rng() - 0.495) * 0.028 + drift);
+      const closes = new Array(days);
+      closes[days - 1] = refPrice;
+      for (let i = days - 2; i >= 0; i--) closes[i] = Math.max(0.5, closes[i + 1] / (1 + returns[i + 1]));
+
+      const avgVol = Math.max(500, Math.round(refTurnover / Math.max(1, refPrice)));
+      const endMs = Date.parse("2026-12-11T12:00:00Z");
+      const rows = [];
+      for (let i = 0; i < days; i++) {
+        const d = new Date(endMs - (days - 1 - i) * 86400000);
+        const close = closes[i];
+        const open = i === 0 ? close * (1 + (rng() - 0.5) * 0.01) : closes[i - 1] * (1 + (rng() - 0.5) * 0.008);
+        const high = Math.max(open, close) * (1 + rng() * 0.016);
+        const low = Math.min(open, close) * (1 - rng() * 0.016);
+        const volume = Math.round(avgVol * (0.55 + rng() * 0.95));
+        rows.push({ date: d.toISOString().slice(0, 10), open, high, low, close, volume });
+      }
+      return rows;
+    }
+
+    // =========================================================================
+    // 4. KASKADA POBIERANIA DANYCH (GH-JSON -> BRIDGE -> CORS PROXY -> CACHE -> DEMO)
+    // =========================================================================
+    function getConfig() {
+      return {
+        budget: Math.max(100, Number(document.getElementById("budgetInput").value) || 3200),
+        comm: Math.max(0, Number(document.getElementById("commInput").value) || 0.0019),
+        minTurnover: Math.max(0, Number(document.getElementById("minTurnoverInput").value) || 0),
+        newsDays: Math.max(1, Number(document.getElementById("newsDaysInput").value) || 30),
+        weightTech: Math.max(1, Number(document.getElementById("weightTechInput").value) || 70),
+        weightNews: Math.max(0, Number(document.getElementById("weightNewsInput").value) || 30),
+        workers: Math.max(1, Math.min(12, Number(document.getElementById("workersInput").value) || 6)),
+        enableGhJson: document.getElementById("enableGhJson").checked,
+        enableLocalBridge: document.getElementById("enableLocalBridge").checked,
+        localBridgeUrl: (document.getElementById("localBridgeUrl").value || "http://127.0.0.1:8765").replace(/\/+$/, ""),
+        enableCorsProxy: document.getElementById("enableCorsProxy").checked,
+        timeoutMs: Math.max(1500, Number(document.getElementById("timeoutMsInput").value) || 4500),
+        cacheTtlMs: Math.max(1, Number(document.getElementById("cacheTtlInput").value) || 20) * 60000,
+      };
+    }
+
+    async function fetchOhlcvCascade(meta, cfg) {
+      const [ticker, , refPrice, refTurnover] = meta;
+      const cacheKey = `ohlcv_${ticker}`;
+
+      // 1. GitHub Pages JSON (zero CORS)
+      if (cfg.enableGhJson && state.ghData?.stocks?.[ticker]?.length >= 60) {
+        return { rows: state.ghData.stocks[ticker], source: "GH-JSON" };
+      }
+
+      // 2. Local Bridge
+      const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker + ".WA")}?range=1y&interval=1d`;
+      if (cfg.enableLocalBridge && state.bridgeAlive && !state.userCancelled) {
+        const txt = await safeFetchText(`${cfg.localBridgeUrl}/?url=${encodeURIComponent(yahooUrl)}`, cfg.timeoutMs);
+        const rows = txt ? parseYahooRows(txt) : null;
+        if (rows) {
+          writeCache(cacheKey, rows);
+          return { rows, source: "LIVE" };
+        }
+      }
+
+      // 4a. Świeży cache
+      const freshCache = readCache(cacheKey, cfg.cacheTtlMs, false);
+      if (freshCache && freshCache.length >= 60) return { rows: freshCache, source: "CACHE" };
+
+      // 3. Browser CORS Proxy Cascade (Stooq CSV + Yahoo JSON)
+      if (cfg.enableCorsProxy && !state.userCancelled) {
+        const stooqUrl = `https://stooq.pl/q/d/l/?s=${encodeURIComponent(ticker.toLowerCase())}&i=d`;
+        for (const makeProxy of CORS_PROXIES) {
+          if (state.userCancelled) break;
+          const yTxt = await safeFetchText(makeProxy(yahooUrl), cfg.timeoutMs);
+          const yRows = yTxt ? parseYahooRows(yTxt) : null;
+          if (yRows) {
+            writeCache(cacheKey, yRows);
+            return { rows: yRows, source: "LIVE" };
+          }
+          const sTxt = await safeFetchText(makeProxy(stooqUrl), cfg.timeoutMs);
+          const sRows = sTxt ? parseStooqCsv(sTxt) : null;
+          if (sRows) {
+            writeCache(cacheKey, sRows);
+            return { rows: sRows, source: "LIVE" };
+          }
+        }
+      }
+
+      // 4b. Stary cache lub DEMO
+      const staleCache = readCache(cacheKey, cfg.cacheTtlMs, true);
+      if (staleCache && staleCache.length >= 60) return { rows: staleCache, source: "CACHE" };
+
+      return { rows: generateDemoOhlcv(ticker, refPrice, refTurnover), source: "DEMO" };
+    }
+
+    function parseRssXml(xmlText, cutoffMs) {
+      try {
+        const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+        const out = [];
+        for (const it of doc.querySelectorAll("item")) {
+          const title = it.querySelector("title")?.textContent?.trim();
+          if (!title) continue;
+          const pubRaw = it.querySelector("pubDate")?.textContent?.trim();
+          const pubMs = pubRaw ? Date.parse(pubRaw) : Date.now();
+          if (Number.isFinite(pubMs) && pubMs < cutoffMs) continue;
+          out.push({ title, date: new Date(Number.isFinite(pubMs) ? pubMs : Date.now()).toISOString().slice(0, 10) });
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+
+    async function fetchHeadlinesCascade(ticker, name, cfg) {
+      const cacheKey = `news_${ticker}`;
+      const cached = readCache(cacheKey, cfg.cacheTtlMs * 2, false);
+      if (cached) return cached;
+
+      const cutoffMs = Date.now() - cfg.newsDays * 86400000;
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(`"${name}" (GPW OR ESPI OR akcje OR wyniki) when:${cfg.newsDays}d`)}&hl=pl&gl=PL&ceid=PL:pl`;
+
+      let xml = null;
+      if (cfg.enableLocalBridge && state.bridgeAlive && !state.userCancelled) {
+        xml = await safeFetchText(`${cfg.localBridgeUrl}/?url=${encodeURIComponent(rssUrl)}`, cfg.timeoutMs);
+      }
+      if (!xml && cfg.enableCorsProxy && !state.userCancelled) {
+        for (const makeProxy of CORS_PROXIES) {
+          if (state.userCancelled) break;
+          xml = await safeFetchText(makeProxy(rssUrl), cfg.timeoutMs);
+          if (xml) break;
+        }
+      }
+      if (xml) {
+        const items = parseRssXml(xml, cutoffMs).slice(0, 5);
+        if (items.length) {
+          writeCache(cacheKey, items);
+          return items;
+        }
+      }
+      return DEMO_HEADLINES[ticker] || [];
+    }
+
+    // =========================================================================
+    // 5. SILNIK ANALIZY TECHNICZNEJ 1R (0-70) + SENTYMENT ESPI (0-30)
+    // =========================================================================
+    function sma(arr, p) {
+      const out = new Array(arr.length).fill(NaN);
+      let s = 0;
+      for (let i = 0; i < arr.length; i++) {
+        s += arr[i];
+        if (i >= p) s -= arr[i - p];
+        if (i >= p - 1) out[i] = s / p;
+      }
+      return out;
+    }
+
+    function ema(arr, p) {
+      const k = 2 / (p + 1);
+      const out = [arr[0]];
+      for (let i = 1; i < arr.length; i++) out.push(arr[i] * k + out[i - 1] * (1 - k));
+      return out;
+    }
+
+    function computeRSI(close, p = 14) {
+      let g = 0, l = 0;
+      const out = new Array(close.length).fill(50);
+      for (let i = 1; i < close.length; i++) {
+        const d = close[i] - close[i - 1];
+        const gn = Math.max(0, d), ln = Math.max(0, -d);
+        if (i <= p) { g += gn / p; l += ln / p; }
+        else { g = (g * (p - 1) + gn) / p; l = (l * (p - 1) + ln) / p; }
+        if (i >= p) out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+      }
+      return out;
+    }
+
+    function computeATR(rows, p = 14) {
+      const tr = rows.map((r, i) => i === 0 ? r.high - r.low : Math.max(r.high - r.low, Math.abs(r.high - rows[i - 1].close), Math.abs(r.low - rows[i - 1].close)));
+      return ema(tr, p);
+    }
+
+    function scoreNews(items, newsDays) {
+      const now = Date.now();
+      let raw = 0;
+      const tags = [];
+      const flags = [];
+      for (const it of items) {
+        const ageDays = Math.max(0, (now - Date.parse(it.date + "T12:00:00Z")) / 86400000);
+        if (ageDays > newsDays) continue;
+        const mult = ageDays <= 7 ? 1.4 : ageDays <= 16 ? 1.0 : 0.7;
+        for (const [rx, w, lbl] of POS_RULES) {
+          if (rx.test(it.title)) { raw += w * mult; tags.push({ text: "+ " + lbl, cls: "pos" }); }
+        }
+        for (const [rx, w, lbl, isFlag] of NEG_RULES) {
+          if (rx.test(it.title)) {
+            raw += w * mult;
+            tags.push({ text: "- " + lbl, cls: "neg" });
+            if (isFlag) flags.push(lbl);
+          }
+        }
+      }
+      return { newsScore: Math.max(0, Math.min(30, 15 + raw)), tags: tags.slice(0, 4), flags: [...new Set(flags)], items };
+    }
+
+    function analyzeStock(meta, indexName, rows, source, benchRet20, cfg, headlines) {
+      const [ticker, name] = meta;
+      const n = rows.length;
+      const close = rows.map(r => r.close);
+      const high = rows.map(r => r.high);
+      const low = rows.map(r => r.low);
+      const vol = rows.map(r => r.volume);
+      const price = close[n - 1];
+      const prevClose = close[n - 2] || price;
+      const dayChgPct = ((price / prevClose) - 1) * 100;
+
+      const turnover20 = rows.slice(-20).reduce((s, r) => s + r.close * r.volume, 0) / 20;
+      if (turnover20 < cfg.minTurnover) return null;
+
+      const sma20Arr = sma(close, 20);
+      const sma50Arr = sma(close, 50);
+      const sma200Arr = sma(close, Math.min(200, n));
+      const sma20 = sma20Arr[n - 1], sma50 = sma50Arr[n - 1], sma200 = sma200Arr[n - 1];
+
+      const rsiArr = computeRSI(close, 14);
+      const rsi14 = rsiArr[n - 1];
+      const ema12 = ema(close, 12), ema26 = ema(close, 26);
+      const macd = ema12.map((v, i) => v - ema26[i]);
+      const sig = ema(macd, 9);
+      const hist = macd.map((v, i) => v - sig[i]);
+      const macdRising = hist[n - 1] > hist[n - 2] && hist[n - 1] > hist[n - 3];
+
+      const atr14 = computeATR(rows, 14)[n - 1] || price * 0.025;
+      const ret20d = ((price / close[Math.max(0, n - 21)]) - 1) * 100;
+      const relStrength = ret20d - benchRet20;
+
+      const high52 = Math.max(...high);
+      const distHigh52 = ((price / high52) - 1) * 100;
+      const avgVol20 = vol.slice(-20).reduce((a, b) => a + b, 0) / 20 || 1;
+      const volRatio5d = (vol.slice(-5).reduce((a, b) => a + b, 0) / 5) / avgVol20;
+
+      let upVol = 0, downVol = 0;
+      for (const r of rows.slice(-15)) {
+        if (r.close >= r.open) upVol += r.volume; else downVol += r.volume;
+      }
+      const upDown = (upVol + 1) / (downVol + 1);
+
+      let ta = 0;
+      const reasons = [];
+      if (price > sma50 && sma50 > sma200) { ta += 18; reasons.push("Trend > SMA50 > SMA200"); }
+      else if (price > sma20 && price > sma50) { ta += 14; reasons.push("Kurs > SMA20 i SMA50"); }
+      else if (price > sma200) { ta += 10; reasons.push("Nad SMA200"); }
+      else { ta += 4; }
+
+      if (rsi14 >= 42 && rsi14 <= 64) { ta += 16; reasons.push(`Zdrowe RSI ${rsi14.toFixed(0)}`); }
+      else if (rsi14 >= 32 && rsi14 < 42 && rsi14 > rsiArr[n - 4]) { ta += 14; reasons.push(`Odbicie RSI ${rsi14.toFixed(0)}`); }
+      else if (rsi14 > 75) { ta += 3; reasons.push(`Wykupienie RSI ${rsi14.toFixed(0)}`); }
+      else { ta += 8; }
+
+      if (hist[n - 1] > 0 && macdRising) { ta += 10; reasons.push("MACD rosnący"); }
+      else if (macdRising) { ta += 7; reasons.push("MACD zawraca"); }
+      else { ta += 3; }
+
+      if (relStrength > 3) { ta += 6; reasons.push(`vs WIG +${relStrength.toFixed(1)} pp`); }
+      else if (relStrength > 0) { ta += 3.5; }
+
+      if (distHigh52 >= -18 && distHigh52 <= -3) { ta += 10; reasons.push(`Korekta ${distHigh52.toFixed(0)}% od 52W`); }
+      else if (distHigh52 > -3) { ta += 7; reasons.push("Blisko max 52W"); }
+      else { ta += 5; }
+
+      if (upDown >= 1.3) { ta += 6; reasons.push(`Akumulacja ${upDown.toFixed(1)}x`); }
+      else if (upDown >= 1.0) { ta += 4; }
+      if (volRatio5d >= 1.2) { ta += 4; }
+      ta = Math.min(70, ta);
+
+      const newsEval = scoreNews(headlines, cfg.newsDays);
+      const totalScore = Number(((ta / 70) * cfg.weightTech + (newsEval.newsScore / 30) * cfg.weightNews).toFixed(1));
+
+      const low20 = Math.min(...low.slice(-20));
+      const high60 = Math.max(...high.slice(-60));
+      const slPrice = Number(Math.min(price * 0.968, Math.max(price * 0.925, Math.min(price - 1.8 * atr14, low20 * 0.992))).toFixed(2));
+      const risk = Math.max(price - slPrice, price * 0.025);
+      const tpPrice = Number(Math.max(price * 1.06, Math.min(price + 2.8 * atr14, high60 > price * 1.06 ? high60 * 1.02 : price + 3.2 * atr14)).toFixed(2));
+      const rr = Number(((tpPrice - price) / risk).toFixed(2));
+
+      const qty = Math.floor(cfg.budget / (price * (1 + cfg.comm)));
+      const cost = qty * price * (1 + cfg.comm);
+      const expProfit = qty > 0 ? qty * tpPrice * (1 - cfg.comm) - cost : 0;
+      const maxLoss = qty > 0 ? qty * slPrice * (1 - cfg.comm) - cost : 0;
+
+      let setup = "Konsolidacja";
+      if (price > sma50 && distHigh52 >= -16 && distHigh52 <= -3) setup = "Pullback w trendzie";
+      else if (distHigh52 > -3) setup = "Momentum przy szczycie";
+      else if (rsi14 < 42 && macdRising) setup = "Odbicie ze wsparcia";
+      else if (price < sma50 && ret20d < -8) setup = "Trend spadkowy";
+
+      const hasDelisting = newsEval.flags.some(f => /wezwanie|delisting/i.test(f));
+
+      return {
+        ticker, name, index: indexName, source, price, dayChgPct, ret20d, rsi14, rr, qty, cost,
+        expProfit, maxLoss, slPrice, tpPrice, turnover20, setup,
+        taScore: Number(ta.toFixed(1)),
+        newsScore: Number(newsEval.newsScore.toFixed(1)),
+        totalScore,
+        reasons: reasons.slice(0, 3),
+        tags: newsEval.tags,
+        flags: newsEval.flags,
+        headlines: newsEval.items,
+        hasDelisting,
+        series: { close: close.slice(-90), sma50: sma50Arr.slice(-90), slPrice, tpPrice },
+      };
+    }
+
+    // =========================================================================
+    // 6. ORKIESTRACJA SKANOWANIA
+    // =========================================================================
+    function getUniverse() {
+      const map = new Map([
+        ...CATALOG.WIG20.map(m => [m[0], { meta: m, idx: "WIG20" }]),
+        ...CATALOG.sWIG80.map(m => [m[0], { meta: m, idx: "sWIG80" }]),
+      ]);
+      if (state.index === "CUSTOM") {
+        const list = document.getElementById("customTickersInput").value.toUpperCase().split(",").map(s => s.trim()).filter(Boolean);
+        return list.map(t => map.get(t) || { meta: [t, t, 50, 500000], idx: "CUSTOM" });
+      }
+      if (state.index === "ALL") {
+        return [
+          ...CATALOG.WIG20.map(m => ({ meta: m, idx: "WIG20" })),
+          ...CATALOG.sWIG80.map(m => ({ meta: m, idx: "sWIG80" })),
+        ];
+      }
+      return CATALOG[state.index].map(m => ({ meta: m, idx: state.index }));
+    }
+
+    async function runPool(items, concurrency, workerFn) {
+      const out = new Array(items.length);
+      let cursor = 0;
+      async function worker() {
+        while (cursor < items.length && !state.userCancelled) {
+          const i = cursor++;
+          out[i] = await workerFn(items[i], i);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+      return out;
+    }
+
+    async function startScan() {
+      if (state.scanning) return;
+      state.scanning = true;
+      state.userCancelled = false;
+
+      const cfg = getConfig();
+      const universe = getUniverse();
+      if (!universe.length) {
+        state.scanning = false;
+        showToast("Podaj co najmniej jeden ticker lub wybierz indeks.");
+        return;
+      }
+
+      document.getElementById("btnCancelScan").disabled = false;
+      document.getElementById("btnRefreshScan").disabled = true;
+      setStatus("Skanowanie…", "bg-cyan-400 animate-pulse");
+      setProgress(0, universe.length, "Sprawdzanie źródeł danych…");
+      appendLog("info", `Start skanowania: ${state.index} (${universe.length} spółek).`);
+
+      // 1. Check GitHub Pages ./data/market_data.json
+      state.ghData = null;
+      if (cfg.enableGhJson) {
+        const ghTxt = await safeFetchText(`./data/market_data.json?t=${Date.now()}`, 2500);
+        if (ghTxt) {
+          try {
+            const parsed = JSON.parse(ghTxt);
+            if (parsed?.stocks) {
+              state.ghData = parsed;
+              const ts = parsed.updated_at ? new Date(parsed.updated_at).toLocaleString("pl-PL") : "OK";
+              document.getElementById("diagGh").innerHTML = `<span class="text-cyan-300">OK (${ts})</span>`;
+              document.getElementById("lastRefreshLabel").textContent = `GH-JSON: ${ts}`;
+              appendLog("ok", `Załadowano ./data/market_data.json (aktualizacja: ${ts}).`);
+            }
+          } catch {}
+        }
+        if (!state.ghData) {
+          document.getElementById("diagGh").innerHTML = `<span class="text-slate-500">brak pliku</span>`;
+          appendLog("warn", "Brak ./data/market_data.json (działa automatycznie po wdrożeniu na GitHub Pages z Actions).");
+        }
+      } else {
+        document.getElementById("diagGh").textContent = "wyłączone";
+      }
+
+      // 2. Check Local Bridge
+      if (cfg.enableLocalBridge) {
+        const bTxt = await safeFetchText(`${cfg.localBridgeUrl}/health`, 900);
+        state.bridgeAlive = Boolean(bTxt && bTxt.includes("ok"));
+        document.getElementById("diagBridge").innerHTML = state.bridgeAlive
+          ? `<span class="text-emerald-300">AKTYWNY</span>`
+          : `<span class="text-slate-500">offline</span>`;
+      } else {
+        state.bridgeAlive = false;
+        document.getElementById("diagBridge").textContent = "wyłączone";
+      }
+
+      let done = 0;
+      const counts = { gh: 0, live: 0, cache: 0, demo: 0 };
+
+      try {
+        const fetched = await runPool(universe, cfg.workers, async (item) => {
+          const res = await fetchOhlcvCascade(item.meta, cfg);
+          done++;
+          setProgress(done, universe.length, `OHLCV: ${item.meta[0]} [${res.source}] (${done}/${universe.length})`);
+          if (res.source === "GH-JSON") counts.gh++;
+          else if (res.source === "LIVE") counts.live++;
+          else if (res.source === "CACHE") counts.cache++;
+          else counts.demo++;
+          return { ...item, rows: res.rows, source: res.source };
+        });
+
+        if (state.userCancelled) {
+          setStatus("Anulowano", "bg-rose-400");
+          setProgress(done, universe.length, "Przerwano ręcznie przyciskiem Anuluj.");
+          return;
+        }
+
+        document.getElementById("diagProxy").innerHTML = counts.live > 0
+          ? `<span class="text-emerald-300">LIVE (${counts.live})</span>`
+          : `<span class="text-amber-300">zablokowane/limit CORS</span>`;
+        document.getElementById("diagFallback").innerHTML = `<span class="text-amber-200">CACHE ${counts.cache} · DEMO ${counts.demo}</span>`;
+
+        const valid = fetched.filter(Boolean);
+        const benchItem = valid.find(x => x.meta[0] === "PZU") || valid[0];
+        let benchRet20 = 0;
+        if (benchItem && benchItem.rows.length >= 21) {
+          const r = benchItem.rows;
+          benchRet20 = ((r[r.length - 1].close / r[r.length - 21].close) - 1) * 100;
+        }
+        state.lastBenchmarkRet20 = benchRet20;
+        document.getElementById("benchLabel").textContent = `Benchmark WIG (20d): ${fmtPct(benchRet20)}`;
+
+        const preScored = valid
+          .map(x => ({ ...x, entry: analyzeStock(x.meta, x.idx, x.rows, x.source, benchRet20, cfg, []) }))
+          .filter(x => x.entry)
+          .sort((a, b) => b.entry.taScore - a.entry.taScore);
+
+        const newsTargets = preScored.slice(0, Math.min(20, preScored.length));
+        const headlinesMap = new Map();
+        let nDone = 0;
+        await runPool(newsTargets, Math.min(4, cfg.workers), async (item) => {
+          const h = await fetchHeadlinesCascade(item.meta[0], item.meta[1], cfg);
+          headlinesMap.set(item.meta[0], h);
+          nDone++;
+          setProgress(nDone, newsTargets.length, `ESPI/News: ${item.meta[0]} (${nDone}/${newsTargets.length})`);
+        });
+
+        if (state.userCancelled) {
+          setStatus("Anulowano", "bg-rose-400");
+          return;
+        }
+
+        const finalRows = preScored
+          .map(x => analyzeStock(x.meta, x.idx, x.rows, x.source, benchRet20, cfg, headlinesMap.get(x.meta[0]) || []))
+          .filter(Boolean)
+          .sort((a, b) => (a.hasDelisting !== b.hasDelisting ? (a.hasDelisting ? 1 : -1) : b.totalScore - a.totalScore));
+
+        finalRows.forEach((r, i) => { r.rank = i + 1; });
+        state.results = finalRows;
+        state.lastCounts = counts;
+
+        if (!state.ghData) {
+          document.getElementById("lastRefreshLabel").textContent = new Date().toLocaleTimeString("pl-PL");
+        }
+        document.getElementById("countsLabel").textContent = `GH-JSON: ${counts.gh} · LIVE: ${counts.live} · CACHE: ${counts.cache} · DEMO: ${counts.demo}`;
+        const hasReal = counts.gh > 0 || counts.live > 0;
+        setStatus(`Gotowe (${finalRows.length} spółek)`, hasReal ? "bg-emerald-400" : "bg-amber-400");
+        setProgress(universe.length, universe.length, `Ukończono 100% — TOP 10 gotowe.`);
+        appendLog("ok", `Zakończono: ${finalRows.length} spółek (GH-JSON=${counts.gh}, LIVE=${counts.live}, CACHE=${counts.cache}, DEMO=${counts.demo}).`);
+
+        renderTop10(finalRows.slice(0, 10));
+        renderTable();
+      } catch (err) {
+        setStatus("Błąd", "bg-rose-400");
+        appendLog("err", `Błąd: ${err.message}`);
+      } finally {
+        state.scanning = false;
+        document.getElementById("btnCancelScan").disabled = true;
+        document.getElementById("btnRefreshScan").disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // 7. RENDEROWANIE TOP 10 (DUŻY KURS OBOK TICKERA) I TABELI
+    // =========================================================================
+    function sourceBadgeHtml(source) {
+      if (source === "GH-JSON") return `<span class="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-300 border border-blue-500/40">GH-JSON</span>`;
+      if (source === "LIVE") return `<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 border border-emerald-500/40">LIVE</span>`;
+      if (source === "CACHE") return `<span class="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-purple-300 border border-purple-500/40">CACHE</span>`;
+      return `<span class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 border border-amber-500/40">DEMO</span>`;
+    }
+
+    function drawMiniChart(canvas, series) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width = canvas.clientWidth || 340;
+      const h = canvas.height = 92;
+      ctx.clearRect(0, 0, w, h);
+
+      const { close, sma50, slPrice, tpPrice } = series;
+      const vals = [...close, ...sma50.filter(Number.isFinite), slPrice, tpPrice];
+      const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
+      const toX = (i, len) => 6 + (i / Math.max(1, len - 1)) * (w - 12);
+      const toY = (v) => h - 8 - ((v - min) / span) * (h - 16);
+
+      function hLine(val, color, label) {
+        const y = toY(val);
+        ctx.beginPath();
+        ctx.setLineDash([4, 3]);
+        ctx.moveTo(6, y);
+        ctx.lineTo(w - 6, y);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.font = "10px JetBrains Mono, monospace";
+        ctx.fillText(label, w - 50, Math.max(10, Math.min(h - 3, y - 2)));
+      }
+
+      hLine(tpPrice, "rgba(52, 211, 153, 0.8)", `TP ${tpPrice.toFixed(1)}`);
+      hLine(slPrice, "rgba(251, 113, 133, 0.8)", `SL ${slPrice.toFixed(1)}`);
+
+      ctx.beginPath();
+      let started = false;
+      sma50.forEach((v, i) => {
+        if (!Number.isFinite(v)) return;
+        const x = toX(i, sma50.length), y = toY(v);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      close.forEach((v, i) => {
+        const x = toX(i, close.length), y = toY(v);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = close[close.length - 1] >= close[0] ? "#34d399" : "#fb7185";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function renderTop10(items) {
+      const wrap = document.getElementById("top10Cards");
+      if (!items.length) {
+        wrap.innerHTML = `<div class="col-span-full rounded-2xl border border-term-border bg-term-card p-5 text-xs text-slate-400">Brak spółek spełniających próg płynności. Obniż „Min. obrót 20d”.</div>`;
+        return;
+      }
+
+      wrap.innerHTML = items.map((s, idx) => {
+        const chgUp = s.dayChgPct >= 0;
+        const chgPill = chgUp
+          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+          : "bg-rose-500/20 text-rose-300 border-rose-500/40";
+        return `
+        <article class="rounded-2xl border border-term-border bg-term-card p-4 flex flex-col gap-3 shadow-lg">
+          <!-- Card Header: [#rank] [TICKER]  LARGE PRICE (DAILY %) -->
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-md bg-cyan-500/20 px-2 py-0.5 font-mono text-xs font-extrabold text-cyan-300 border border-cyan-400/35">#${idx + 1}</span>
+                <span class="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-sm font-extrabold text-white tracking-wide">${s.ticker}</span>
+                <span class="font-mono text-lg sm:text-xl font-extrabold text-white tabular-nums tracking-tight">${fmtPln(s.price)}</span>
+                <span class="rounded-full border px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${chgPill}">${fmtPct(s.dayChgPct)}</span>
+              </div>
+              <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
+                <span class="font-semibold text-slate-200">${s.name}</span>
+                <span class="text-slate-500">·</span>
+                <span class="font-mono text-[11px] text-slate-400">${s.index}</span>
+                ${sourceBadgeHtml(s.source)}
+              </div>
+              <div class="mt-0.5 text-[11px] text-slate-400">${s.setup} · RSI ${s.rsi14.toFixed(1)} · 20d ${fmtPct(s.ret20d)}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="font-mono text-2xl font-extrabold text-emerald-400 leading-none">${s.totalScore.toFixed(1)}</div>
+              <div class="mt-1 font-mono text-[10px] text-slate-400">AT ${s.taScore} · News ${s.newsScore}</div>
+            </div>
+          </div>
+
+          <canvas class="top10-chart w-full h-[92px] rounded-xl border border-term-border bg-term-bg"></canvas>
+
+          <div class="grid grid-cols-3 gap-1.5 text-[11px] tabular-nums">
+            <div class="rounded-lg border border-term-border bg-term-bg px-2.5 py-1.5">
+              <span class="block text-[10px] text-slate-500">Pakiet (szt.)</span>
+              <b class="font-mono text-white">${s.qty} szt.</b>
+            </div>
+            <div class="rounded-lg border border-term-border bg-term-bg px-2.5 py-1.5">
+              <span class="block text-[10px] text-slate-500">Stop-Loss</span>
+              <b class="font-mono text-rose-400">${fmtPln(s.slPrice)}</b>
+            </div>
+            <div class="rounded-lg border border-term-border bg-term-bg px-2.5 py-1.5">
+              <span class="block text-[10px] text-slate-500">Take-Profit (R:R ${s.rr})</span>
+              <b class="font-mono text-emerald-400">${fmtPln(s.tpPrice)}</b>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between text-[11px] font-mono">
+            <span class="text-rose-300">Max strata: ${s.maxLoss.toFixed(0)} zł</span>
+            <span class="text-emerald-300">Cel netto: +${s.expProfit.toFixed(0)} zł</span>
+          </div>
+
+          <div class="flex flex-wrap gap-1">
+            ${s.reasons.map(r => `<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">${r}</span>`).join("")}
+            ${s.tags.map(t => `<span class="rounded px-1.5 py-0.5 text-[10px] ${t.cls === "pos" ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}">${t.text}</span>`).join("")}
+          </div>
+
+          ${s.flags.length ? `<div class="rounded-lg border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200">Czerwona flaga: ${s.flags.join(", ")}</div>` : ""}
+
+          <div class="space-y-1 border-t border-term-border/80 pt-2 text-[11px] text-slate-300">
+            ${s.headlines.slice(0, 2).map(h => `<div class="truncate text-slate-400" title="${h.title}"><span class="font-mono text-slate-500">${h.date}</span> ${h.title}</div>`).join("") || `<div class="text-slate-500">Brak nowych nagłówków ESPI w oknie.</div>`}
+          </div>
+        </article>`;
+      }).join("");
+
+      document.querySelectorAll("canvas.top10-chart").forEach((c, i) => drawMiniChart(c, items[i].series));
+    }
+
+    function renderTable() {
+      const q = document.getElementById("tableSearch").value.trim().toLowerCase();
+      const fl = document.getElementById("tableFlagFilter").value;
+      const rows = state.results
+        .filter(r => (!q || r.ticker.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) && (fl === "all" || (fl === "clean" ? !r.flags.length : r.flags.length > 0)))
+        .sort((a, b) => {
+          const va = a[state.sortKey], vb = b[state.sortKey];
+          if (typeof va === "string") return state.sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+          return state.sortAsc ? va - vb : vb - va;
+        });
+
+      document.getElementById("tableCount").textContent = String(rows.length);
+      document.getElementById("rankingTbody").innerHTML = rows.map(r => {
+        const chgCls = r.dayChgPct >= 0 ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300";
+        return `
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-3 py-2 font-mono text-slate-400">${r.rank}</td>
+          <td class="px-3 py-2"><b class="font-mono text-white">${r.ticker}</b> <span class="text-slate-400">${r.name}</span></td>
+          <td class="px-3 py-2 whitespace-nowrap">
+            <span class="font-mono text-sm font-bold text-white">${fmtPln(r.price)}</span>
+            <span class="ml-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${chgCls}">${fmtPct(r.dayChgPct)}</span>
+          </td>
+          <td class="px-3 py-2 text-center">${sourceBadgeHtml(r.source)}</td>
+          <td class="px-3 py-2 text-right font-mono font-bold text-emerald-300">${r.totalScore.toFixed(1)}</td>
+          <td class="px-3 py-2 text-right font-mono text-cyan-300">${r.taScore.toFixed(1)}</td>
+          <td class="px-3 py-2 text-right font-mono text-slate-300">${r.newsScore.toFixed(1)}</td>
+          <td class="px-3 py-2 text-right font-mono ${r.ret20d >= 0 ? "text-emerald-400" : "text-rose-400"}">${fmtPct(r.ret20d)}</td>
+          <td class="px-3 py-2 text-right font-mono text-slate-200">${r.rsi14.toFixed(1)}</td>
+          <td class="px-3 py-2 text-right font-mono text-slate-200">${r.rr.toFixed(2)}</td>
+          <td class="px-3 py-2 text-right font-mono text-slate-200">${r.qty}</td>
+          <td class="px-3 py-2 text-right font-mono text-emerald-300">+${r.expProfit.toFixed(0)}</td>
+          <td class="px-3 py-2 text-left text-slate-300">${r.setup}${r.flags.length ? ` · <span class="text-rose-300">⚠ ${r.flags.join(", ")}</span>` : ""}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    // =========================================================================
+    // 8. EKSPORTY, SCHOWEK I GITHUB ACTIONS DISPATCH
+    // =========================================================================
+    function downloadFile(content, mime, filename) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function copyText(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast("Skopiowano do schowka.");
+    }
+
+    function exportCsv() {
+      if (!state.results.length) return showToast("Brak wyników do eksportu.");
+      const hdr = ["Rank", "Ticker", "Nazwa", "Indeks", "Zrodlo", "Kurs", "Zm_1d_pct", "Ocena", "AT", "News", "20d_pct", "RSI14", "SL", "TP", "RR", "Szt", "Zysk_net", "Strata_max", "Setup", "Flagi"];
+      const lines = [hdr.join(";")];
+      for (const r of state.results) {
+        lines.push([
+          r.rank, r.ticker, `"${r.name}"`, r.index, r.source,
+          r.price.toFixed(2).replace(".", ","), r.dayChgPct.toFixed(2).replace(".", ","),
+          r.totalScore.toFixed(1).replace(".", ","), r.taScore.toFixed(1).replace(".", ","), r.newsScore.toFixed(1).replace(".", ","),
+          r.ret20d.toFixed(2).replace(".", ","), r.rsi14.toFixed(1).replace(".", ","),
+          r.slPrice.toFixed(2).replace(".", ","), r.tpPrice.toFixed(2).replace(".", ","), r.rr.toFixed(2).replace(".", ","),
+          r.qty, r.expProfit.toFixed(2).replace(".", ","), r.maxLoss.toFixed(2).replace(".", ","),
+          `"${r.setup}"`, `"${r.flags.join("; ")}"`,
+        ].join(";"));
+      }
+      downloadFile("\uFEFF" + lines.join("\n"), "text/csv;charset=utf-8", `gpw_top10_${state.index}.csv`);
+      showToast("Pobrano CSV (;).");
+    }
+
+    function exportHtmlReport() {
+      if (!state.results.length) return showToast("Brak wyników do eksportu.");
+      const top10 = state.results.slice(0, 10).map((r, i) =>
+        `<li><b>#${i + 1} ${r.ticker} (${r.name}) — ${fmtPln(r.price)} (${fmtPct(r.dayChgPct)})</b> [${r.source}] · ocena ${r.totalScore.toFixed(1)}, SL ${fmtPln(r.slPrice)}, TP ${fmtPln(r.tpPrice)}, R:R ${r.rr}, ${r.qty} szt.</li>`
+      ).join("");
+      const doc = `<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8"><title>Raport GPW TOP 10</title><style>body{font-family:sans-serif;background:#0b1220;color:#e2e8f0;padding:24px;line-height:1.6}</style></head><body><h1>GPW TOP 10 Live (${state.index})</h1><ol>${top10}</ol><p style="color:#94a3b8;font-size:12px;">Materiał edukacyjno-analityczny, nie stanowi rekomendacji inwestycyjnej.</p></body></html>`;
+      downloadFile(doc, "text/html;charset=utf-8", `raport_gpw_top10_${state.index}.html`);
+      showToast("Pobrano raport HTML TOP 10.");
+    }
+
+    function exportJsonSnapshot() {
+      downloadFile(JSON.stringify({ exportedAt: new Date().toISOString(), index: state.index, results: state.results }, null, 2), "application/json", `gpw_top10_${state.index}.json`);
+      showToast("Pobrano JSON.");
+    }
+
+    // =========================================================================
+    // 9. ZDARZENIA I AUTO-START
+    // =========================================================================
+    document.querySelectorAll(".idx-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".idx-chip").forEach(b => {
+          b.className = "idx-chip cursor-pointer rounded-lg border border-term-border bg-term-bg py-2 font-mono text-xs font-semibold text-slate-300";
+        });
+        btn.className = "idx-chip cursor-pointer rounded-lg border border-cyan-400 bg-cyan-500/20 py-2 font-mono text-xs font-bold text-white";
+        state.index = btn.dataset.idx;
+        if (state.autoTurnover && state.index !== "CUSTOM") {
+          document.getElementById("minTurnoverInput").value = state.index === "WIG20" ? "1000000" : "150000";
+        }
+        startScan();
+      });
+    });
+
+    document.getElementById("minTurnoverInput").addEventListener("input", () => { state.autoTurnover = false; });
+    document.getElementById("btnRefreshScan").addEventListener("click", startScan);
+    document.getElementById("btnCancelScan").addEventListener("click", () => { state.userCancelled = true; });
+    document.getElementById("btnToggleLog").addEventListener("click", () => {
+      const box = document.getElementById("logContainer");
+      const hidden = box.classList.toggle("hidden");
+      document.getElementById("btnToggleLog").textContent = hidden ? "Pokaż diagnostykę pobierania" : "Ukryj diagnostykę pobierania";
+    });
+    document.getElementById("btnClearLog").addEventListener("click", () => { document.getElementById("liveLog").innerHTML = ""; });
+    document.getElementById("btnClearCache").addEventListener("click", () => {
+      Object.keys(localStorage).filter(k => k.startsWith(CACHE_PREFIX)).forEach(k => localStorage.removeItem(k));
+      showToast("Wyczyszczono cache localStorage.");
+    });
+
+    document.getElementById("autoRefreshSelect").addEventListener("change", (e) => {
+      clearInterval(state.autoTimer);
+      const sec = Number(e.target.value) || 0;
+      if (sec > 0) state.autoTimer = setInterval(startScan, sec * 1000);
+    });
+
+    document.querySelectorAll("th[data-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.sort;
+        if (state.sortKey === k) state.sortAsc = !state.sortAsc;
+        else { state.sortKey = k; state.sortAsc = k === "rank"; }
+        renderTable();
+      });
+    });
+
+    document.getElementById("tableSearch").addEventListener("input", renderTable);
+    document.getElementById("tableFlagFilter").addEventListener("change", renderTable);
+    document.getElementById("btnExportCsv").addEventListener("click", exportCsv);
+    document.getElementById("btnExportHtml").addEventListener("click", exportHtmlReport);
+    document.getElementById("btnExportJson").addEventListener("click", exportJsonSnapshot);
+
+    document.getElementById("inputImportJson").addEventListener("change", async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (Array.isArray(data.results)) {
+          state.results = data.results;
+          renderTop10(data.results.slice(0, 10));
+          renderTable();
+          showToast("Zaimportowano snapshot JSON.");
+        }
+      } catch {
+        showToast("Niepoprawny plik JSON.");
+      }
+    });
+
+    // GitHub Pages Modal
+    const ghModal = document.getElementById("ghModal");
+    document.getElementById("ghYamlPre").textContent = GH_WORKFLOW_YAML;
+    document.getElementById("ghFetcherPre").textContent = GH_FETCHER_PY;
+
+    try {
+      const savedGh = JSON.parse(localStorage.getItem("gpw_gh_cfg") || "{}");
+      if (savedGh.owner) document.getElementById("ghOwnerInput").value = savedGh.owner;
+      if (savedGh.repo) document.getElementById("ghRepoInput").value = savedGh.repo;
+      if (savedGh.pat) document.getElementById("ghPatInput").value = savedGh.pat;
+    } catch {}
+
+    document.getElementById("btnOpenGhModal").addEventListener("click", () => {
+      ghModal.classList.remove("hidden");
+      ghModal.classList.add("flex");
+    });
+    document.getElementById("btnCloseGhModal").addEventListener("click", () => {
+      ghModal.classList.add("hidden");
+      ghModal.classList.remove("flex");
+    });
+    document.getElementById("btnCopyYaml").addEventListener("click", () => copyText(GH_WORKFLOW_YAML));
+    document.getElementById("btnCopyFetcher").addEventListener("click", () => copyText(GH_FETCHER_PY));
+
+    document.getElementById("btnSaveGhCfg").addEventListener("click", () => {
+      const cfg = {
+        owner: document.getElementById("ghOwnerInput").value.trim(),
+        repo: document.getElementById("ghRepoInput").value.trim(),
+        pat: document.getElementById("ghPatInput").value.trim(),
+      };
+      localStorage.setItem("gpw_gh_cfg", JSON.stringify(cfg));
+      showToast("Zapisano konfigurację GitHub w localStorage.");
+    });
+
+    document.getElementById("btnTriggerGhAction").addEventListener("click", async () => {
+      const owner = document.getElementById("ghOwnerInput").value.trim();
+      const repo = document.getElementById("ghRepoInput").value.trim();
+      const pat = document.getElementById("ghPatInput").value.trim();
+      if (!owner || !repo || !pat) return showToast("Uzupełnij właściciela, repozytorium i token PAT.");
+      try {
+        const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/update-market.yml/dispatches`, {
+          method: "POST",
+          headers: {
+            "Accept": "application/vnd.github+json",
+            "Authorization": `Bearer ${pat}`,
+          },
+          body: JSON.stringify({ ref: "main" }),
+        });
+        if (res.status === 204) showToast("Wysłano zlecenie aktualizacji na GitHub Actions!");
+        else showToast(`Błąd GitHub API: HTTP ${res.status}`);
+      } catch {
+        showToast("Nie udało się połączyć z GitHub API.");
+      }
+    });
+
+    document.getElementById("btnResetParams").addEventListener("click", () => {
+      document.getElementById("budgetInput").value = "3200";
+      document.getElementById("commInput").value = "0.0019";
+      document.getElementById("minTurnoverInput").value = state.index === "WIG20" ? "1000000" : "150000";
+      document.getElementById("newsDaysInput").value = "30";
+      document.getElementById("weightTechInput").value = "70";
+      document.getElementById("weightNewsInput").value = "30";
+      document.getElementById("workersInput").value = "6";
+      state.autoTurnover = true;
+      showToast("Przywrócono parametry domyślne.");
+    });
+
+    window.addEventListener("load", () => startScan());
+  </script>
+</body>
+</html>
