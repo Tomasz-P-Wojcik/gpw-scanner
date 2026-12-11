@@ -707,17 +707,25 @@ def build_gemini_model_candidates(api_key: str, requested_model: str) -> List[st
     req_clean = (requested_model or "").strip().split("/")[-1]
     discovered = list_available_gemini_models(api_key)
     if discovered:
-        print(f"      [Gemini] Wykryto {len(discovered)} modeli generateContent: {', '.join(discovered[:8])}")
+        flash_preview = [m for m in discovered if "flash" in m.lower()]
+        print(f"      [Gemini] Wykryto {len(discovered)} modeli generateContent (flash: {', '.join(flash_preview[:15])})")
 
+    # Priorytet: lekkie i szybkie modele Flash-Lite (polecane przez Google dla nowych kluczy,
+    # znacznie rzadziej zwracają 503/timeout), potem nowsze Flash, a wycofywany 2.5-flash na końcu.
     priority_defaults = [
-        "gemini-2.5-flash",
-        "gemini-flash-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-lite",
         "gemini-2.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.1-flash",
         "gemini-3-flash-preview",
         "gemini-3-flash",
-        "gemini-3.0-flash",
-        "gemini-2.0-flash",
+        "gemini-flash-latest",
         "gemini-2.0-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.5-flash",
     ]
 
     candidates: List[str] = []
@@ -726,35 +734,42 @@ def build_gemini_model_candidates(api_key: str, requested_model: str) -> List[st
         if name and name not in candidates:
             candidates.append(name)
 
+    def ver_num(model_name: str) -> float:
+        m = re.search(r"gemini-(\d+(?:\.\d+)?)", model_name.lower())
+        return float(m.group(1)) if m else 0.0
+
     if discovered:
         disc_set = set(discovered)
-        # 1. Jeśli jawnie wybrany model istnieje na liście dostępnych — użyj go jako pierwszego
+        # 1. Jeśli jawnie wskazano konkretny model i istnieje — spróbuj go jako pierwszego
         if req_clean and req_clean.lower() != "auto" and req_clean in disc_set:
             add_unique(req_clean)
-        # 2. Preferowane modele Flash z listy priorytetów (tylko te realnie dostępne!)
+        # 2. Najpierw wszystkie wykryte modele z listy priorytetów (lite -> nowsze flash -> latest)
         for pm in priority_defaults:
             if pm in disc_set:
                 add_unique(pm)
-        # 3. Pozostałe wykryte modele Flash (stabilne przed preview/exp, nowsze przed starszymi)
-        flashes = sorted(
-            [m for m in discovered if "flash" in m.lower()],
-            key=lambda s: ("exp" in s.lower(), "preview" in s.lower(), s),
+        # 3. Pozostałe wykryte modele Flash (lite przed pełnymi, stabilne przed preview/exp, wyższe wersje wyżej)
+        flashes = [m for m in discovered if "flash" in m.lower()]
+        flashes.sort(
+            key=lambda s: (
+                "exp" in s.lower(),
+                "lite" not in s.lower(),
+                "preview" in s.lower(),
+                -ver_num(s),
+                s,
+            )
         )
-        # Preferuj wyższe wersje (np. 3.x / 2.5 przed 1.5), zachowując stabilne wyżej
-        flashes.sort(key=lambda s: ("exp" in s.lower(), -float((re.search(r"gemini-(\d+(?:\.\d+)?)", s.lower()) or ["", "0"])[1])))
         for fm_name in flashes:
             add_unique(fm_name)
-        # 4. Ostatecznie dowolny wykryty model Gemini Pro / inny
+        # 4. Ostatecznie pozostałe wykryte modele Gemini
         for other in discovered:
             add_unique(other)
     else:
-        # Fallback, gdyby ListModels chwilowo nie odpowiedział
         if req_clean and req_clean.lower() != "auto":
             add_unique(req_clean)
         for pm in priority_defaults:
             add_unique(pm)
 
-    return candidates[:6]
+    return candidates[:10]
 
 
 def extract_json_array(txt: str) -> Optional[List[Dict[str, Any]]]:
@@ -785,8 +800,9 @@ def extract_json_array(txt: str) -> Optional[List[Dict[str, Any]]]:
 
 def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: str) -> Tuple[int, str]:
     """
-    Wysyła nagłówki spółek w paczkach po 25 do Gemini API (structured JSON output).
-    Automatycznie wykrywa dostępne modele przez ListModels i przełącza się w razie 404/400.
+    Wysyła nagłówki spółek w paczkach po 20 do Gemini API (structured JSON output).
+    Automatycznie wykrywa dostępne modele przez ListModels i przełącza się na kolejny
+    model przy 404, 403, 503 (przeciążenie), 429 (limit) lub timeout.
     Zwraca (liczba_ocenionych_spółek, status_opis).
     """
     candidates_stocks = []
@@ -852,7 +868,7 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts") or []
         txt = "".join(str(p.get("text", "")) for p in parts if not p.get("thought"))
@@ -862,17 +878,18 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
         return parsed
 
     scored_count = 0
-    batch_size = 25
+    batch_size = 20
     model_idx = 0
-    active_model = model_candidates[model_idx]
     used_model_success = ""
     use_schema = True
-    print(f"      [Gemini] Używam modelu: {active_model} (paczek: {(len(candidates_stocks) + batch_size - 1)//batch_size})")
+    total_batches = (len(candidates_stocks) + batch_size - 1) // batch_size
+    print(f"      [Gemini] Kolejka modeli: {', '.join(model_candidates[:5])} (paczek: {total_batches})")
 
     for i in range(0, len(candidates_stocks), batch_size):
         chunk = candidates_stocks[i : i + batch_size]
         batch_no = i // batch_size + 1
         parsed_rows: Optional[List[Dict[str, Any]]] = None
+        retried_transient = False
 
         while model_idx < len(model_candidates):
             active_model = model_candidates[model_idx]
@@ -883,12 +900,14 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
             except urllib.error.HTTPError as exc:
                 detail = ""
                 try:
-                    detail = exc.read().decode("utf-8", errors="replace")[:260].replace("\n", " ")
+                    detail = exc.read().decode("utf-8", errors="replace")[:240].replace("\n", " ")
                 except Exception:
                     pass
-                print(f"      [Gemini] Paczka {batch_no} ({active_model}) HTTP {exc.code}: {detail}", file=sys.stderr)
-                if exc.code == 404:
+                print(f"      [Gemini] Paczka {batch_no}/{total_batches} ({active_model}) HTTP {exc.code}: {detail}", file=sys.stderr)
+                if exc.code in (404, 403):
                     model_idx += 1
+                    retried_transient = False
+                    use_schema = True
                     if model_idx < len(model_candidates):
                         print(f"      [Gemini] Przełączam na zapasowy model: {model_candidates[model_idx]}")
                     continue
@@ -896,24 +915,44 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
                     print("      [Gemini] Ponawiam paczkę bez responseSchema (czysty JSON)...")
                     use_schema = False
                     continue
-                if exc.code == 429:
-                    time.sleep(5)
-                    try:
-                        parsed_rows = call_batch(active_model, chunk, use_schema=use_schema)
-                        used_model_success = active_model
-                    except Exception as exc2:
-                        print(f"      [Gemini] Ponowienie po 429 nie powiodło się: {exc2}", file=sys.stderr)
-                    break
-                break
+                if exc.code in (429, 500, 502, 503, 504):
+                    if not retried_transient:
+                        retried_transient = True
+                        wait_s = 5 if exc.code == 429 else 3
+                        print(f"      [Gemini] Chwilowy błąd {exc.code} na {active_model} — ponawiam za {wait_s}s...")
+                        time.sleep(wait_s)
+                        continue
+                    # Model przeciążony lub ma wyczerpany limit — przełącz na kolejny z listy!
+                    model_idx += 1
+                    retried_transient = False
+                    use_schema = True
+                    if model_idx < len(model_candidates):
+                        print(f"      [Gemini] Przełączam po {exc.code} na zapasowy model: {model_candidates[model_idx]}")
+                    continue
+                # Inny błąd (np. drugi 400): spróbuj kolejnego modelu
+                model_idx += 1
+                retried_transient = False
+                use_schema = True
+                continue
             except Exception as exc:
-                print(f"      [Gemini fallback] Paczka {batch_no} ({active_model}): {exc}", file=sys.stderr)
-                break
+                print(f"      [Gemini fallback] Paczka {batch_no}/{total_batches} ({active_model}): {exc}", file=sys.stderr)
+                if not retried_transient and "timed out" in str(exc).lower():
+                    retried_transient = True
+                    time.sleep(2)
+                    continue
+                model_idx += 1
+                retried_transient = False
+                use_schema = True
+                if model_idx < len(model_candidates):
+                    print(f"      [Gemini] Przełączam po błędzie/timeout na: {model_candidates[model_idx]}")
+                continue
 
         if not parsed_rows:
             if model_idx >= len(model_candidates):
                 break
             continue
 
+        active_used = model_candidates[model_idx]
         for row in parsed_rows:
             t = str(row.get("ticker", "")).upper()
             if t not in stocks_out:
@@ -924,7 +963,7 @@ def analyze_news_with_gemini(stocks_out: Dict[str, Any], api_key: str, model: st
                 "news_score_30": sc_val,
                 "summary_pl": str(row.get("summary_pl", ""))[:160],
                 "red_flags": [str(x)[:60] for x in (row.get("red_flags") or [])[:5]],
-                "engine": f"gemini:{active_model}",
+                "engine": f"gemini:{active_used}",
             }
             scored_count += 1
 
