@@ -2,10 +2,18 @@ name: Aktualizacja danych GPW (market_data.json)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Tryb: fast (~10s, same aktualne kursy) lub full (~45s, kursy + ESPI)'
+        required: false
+        default: 'fast'
+        type: choice
+        options:
+          - fast
+          - full
   schedule:
-    # Co 20 minut w dni robocze (pon-pt) w godzinach 07:00-16:40 UTC
-    # (pokrywa pełną sesję GPW 09:00-17:30 w czasie zimowym CET i letnim CEST)
-    - cron: '*/20 7-16 * * 1-5'
+    # Co 15 minut w dni robocze (pon-pt) w godzinach 07:00-16:45 UTC
+    - cron: '*/15 7-16 * * 1-5'
 
 permissions:
   contents: write
@@ -27,7 +35,9 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Pobranie aktualnych kursów WIG20 + sWIG80 i nagłówków ESPI
+      - name: Pobranie aktualnych kursów GPW
+        env:
+          FETCH_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'full' }}
         run: python scripts/fetch_market.py
 
       - name: Commit i push data/market_data.json
